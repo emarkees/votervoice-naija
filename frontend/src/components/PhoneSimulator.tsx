@@ -176,7 +176,7 @@ export default function PhoneSimulator() {
           ...prev,
           sessionStage: 'pwd_guide',
           screenText:
-            'PWD ASSISTIVE GUIDE:\n• Priority queuing for elderly, nursing mothers & PWDs.\n• Form EC30PWD has pictorial guides for Deaf voters.\n• Blind voters have tactile guidance rights.\nPress 0 to Back.',
+            'PWD ASSISTIVE GUIDE (Sec 54):\n• Priority queuing for elderly & PWDs.\n• Form EC30PWD has visual guides for Deaf voters.\n• Form EC30E PWD has Braille guides for Blind voters.\nPress 0 to Back.',
         }));
       } else if (choice === '0') {
         setUssd({
@@ -219,7 +219,7 @@ export default function PhoneSimulator() {
         'Welcome to VoterVoice Naija Pidgin. Make sure say you thumbprint inside only one party box. Fold your ballot paper straight vertically make the wet ink no go touch another candidate box. If you dey queue by 2:30 PM, dem must allow you vote!';
     } else {
       response =
-        'VoterVoice English Guide: Always fold your ballot paper vertically inward so that wet indelible ink does not smear onto an opposing candidate\'s box. Under Section 56 of the Electoral Act 2022, every voter in the queue by 2:30 PM must be accredited and allowed to vote.';
+        'VoterVoice English Guide: Always fold your ballot paper vertically inward so that wet indelible ink does not smear onto an opposing candidate\'s box. Under INEC Regulations and Guidelines (Regulation 28 empowered by Electoral Act 2026, Section 46), every voter in the queue by 2:30 PM must be accredited and allowed to vote.';
     }
     setAudioPrompt(response);
     speakText(response);
@@ -417,8 +417,8 @@ export default function PhoneSimulator() {
             What this simulator demonstrates:
           </div>
           <div>• <b>Valid Ballot Folding:</b> Vernacular guidance on the "Inward Vertical Fold" to eliminate ink smudge disqualifications.</div>
-          <div>• <b>BVAS Statutory Defense:</b> Section 47 facial recognition rights when fingerprints fail.</div>
-          <div>• <b>Queue Protection:</b> Section 56 guarantee ensuring voters in queue by 2:30 PM are accredited.</div>
+          <div>• <b>BVAS Statutory Defense:</b> Section 47(2) facial recognition rights when fingerprints fail.</div>
+          <div>• <b>Queue Protection:</b> Regulation 28 guarantee ensuring voters in queue by 2:30 PM are accredited.</div>
         </div>
       </div>
     </div>
