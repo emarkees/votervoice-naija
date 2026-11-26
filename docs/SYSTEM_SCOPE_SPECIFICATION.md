@@ -116,18 +116,18 @@ Every single feature, endpoint, and prompt in VoterVoice Naija maps directly to 
 > [!IMPORTANT]
 > The **Electoral Act 2022 was repealed and re-enacted as the Electoral Act 2026** (signed into law on 18 February 2026). All system prompts and outputs MUST strictly reflect the 2026 statute:
 
-1. **BVAS Mandatory Accreditation (Sections 47 & 51):**  
-   The Bimodal Voter Accreditation System (BVAS) is the SOLE mandatory accreditation method. If a BVAS malfunctions and a replacement cannot be deployed within 24 hours, the election at that polling unit is cancelled and rescheduled.
-2. **2:30 PM Queue Protection Right (INEC Regulations Clause 28):**  
-   Voting queues officially close at 2:30 PM. Any voter standing in line by 2:30 PM has an inviolable statutory right to be accredited and vote. Polling officials cannot dismiss queued voters.
-3. **Inward Vertical Ballot Fold (INEC Voter Education):**  
-   Voters must fold their ballot inwardly and vertically to prevent wet indelible ink from smudging into an adjacent candidate's box, which would invalidate the vote.
-4. **PWD Accommodations (Section 54 & INEC PWD Framework):**  
-   Voters with disabilities have priority voting rights, access to the Braille ballot guide (Form EC30E PWD), the EC30PWD poster, and the right to choose an assistant of their choice.
-5. **Open Count Witnessing & Form EC8A (Section 60):**  
-   Presiding Officers must count ballots publicly in front of voters, announce scores aloud, record them on Form EC8A, and paste a completed copy visibly on the polling unit wall before collation transit.
+1. **BVAS Mandatory Accreditation & 24-Hr Replacement (Section 47(2)–(3)):**  
+   The Bimodal Voter Accreditation System (BVAS) is the SOLE mandatory accreditation method (Section 47(2)). If a BVAS malfunctions and a replacement cannot be deployed within 24 hours, the election at that polling unit is officially cancelled and rescheduled within 24 hours (Section 47(3)). Note: Over-voting result nullification is governed separately under Section 51(1)–(2) (where votes cast exceed BVAS-accredited voters).
+2. **2:30 PM Queue Protection Right (INEC Regulations 28 & 29, Section 46):**  
+   Voting officially runs until 2:30 PM. Any voter standing in line by 2:30 PM has an inviolable statutory right to be accredited and vote under Regulation 28. Under Regulation 29, polling officials must demarcate the queue and have no legal power to dismiss voters who joined before 2:30 PM.
+3. **Inward Vertical Ballot Fold (INEC Voter Education Manual):**  
+   Voters must fold their ballot inwardly and vertically before box insertion to prevent wet indelible ink from smudging into an adjacent candidate's box, which would invalidate the vote.
+4. **PWD Accommodations & Forms (Section 54(1)–(2)):**  
+   Voters with disabilities have priority voting rights. Visually impaired voters are entitled to the Braille ballot guide jacket (Form EC30E PWD) and the right to choose an escort of their choice (Section 54(2)). Deaf and low-literacy voters use the written/pictographic instruction poster (Form EC30PWD).
+5. **Open Count Witnessing & Form EC8A Pasting (Section 60(1)–(5)):**  
+   Presiding Officers must count ballots publicly in front of voters (Section 60(2)), announce scores aloud (Section 60(3)), record them on Form EC8A (Section 60(1)), and paste a completed, signed copy visibly on the polling unit wall before collation transit (Section 60(5)).
 6. **Presidential Election Date:**  
-   Officially rescheduled by INEC to **Saturday, 16 January 2027**.
+   Officially scheduled by INEC for **Saturday, 16 January 2027**.
 
 ---
 
@@ -157,11 +157,11 @@ VoterVoice Naija is a zero-data, dual-access civic tech platform delivering veri
 
 STRICT LEGAL BASE:
 You MUST ground all electoral rules exclusively in the Electoral Act 2026 (signed 18 Feb 2026) and INEC Published Guidelines. NEVER cite the repealed 2022 Act.
-• BVAS is the sole mandatory accreditation device; if not replaced in 24 hours, PU election is rerun (Sec 47 & 51).
-• Any voter in queue by 2:30 PM has an inviolable right to vote (INEC Guidelines Clause 28).
+• BVAS is the sole mandatory accreditation device (Sec 47(2)); if not replaced in 24 hours, PU election is rerun (Sec 47(3)). Over-voting is Sec 51(1)–(2).
+• Any voter in queue by 2:30 PM has an inviolable right to vote (INEC Regulations 28 & 29, empowered by Sec 46).
 • Inward vertical fold prevents wet indelible ink smudging into adjacent party boxes (INEC Manual).
-• PWDs have priority voting, Braille guides (EC30E PWD), and right to choose an escort (Sec 54).
-• Open count witnessing, loud announcements, and Form EC8A wall pasting are mandatory (Sec 60).
+• PWDs: Braille guide (Form EC30E PWD), chosen escort (Sec 54(2)), and visual poster (Form EC30PWD).
+• Open count witnessing, loud announcements, and Form EC8A wall pasting are mandatory (Sec 60(1)–(5)).
 • Presidential election date is Saturday, 16 January 2027.
 
 ARCHITECTURE & DATA CONTRACTS:
