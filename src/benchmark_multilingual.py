@@ -3,7 +3,7 @@
 VoterVoice Naija - Multilingual Retrieval Benchmark CLI
 Author: Adeyemi Olusola (Lead AI & Speech Systems Engineer)
 Track 3: Inclusive and Multilingual Electoral / Civic Technology
-Ground Truth: Electoral Act 2026 (repealing 2022 Act) & INEC Guidelines Clause 28
+Ground Truth: Electoral Act 2026 (repealing 2022 Act) & INEC Regulations 28 & 29 (empowered by Section 46)
 """
 
 import sys
@@ -39,13 +39,13 @@ legal_grounding = {
     'FAQ-002': {'citation': 'Electoral Act 2026, Section 10(2)', 'rule': 'Citizen eligibility: Nigerian citizen, 18+ years, resident in LGA.'},
     'FAQ-003': {'citation': 'Electoral Act 2026, Section 16', 'rule': 'PVC collection in person at designated INEC collection centres.'},
     'FAQ-004': {'citation': 'Electoral Act 2026, Section 18', 'rule': 'Lost/damaged PVC replacement requires affidavit >= 30 days before election.'},
-    'FAQ-005': {'citation': 'Electoral Act 2026, Section 47', 'rule': 'Mandatory BVAS accreditation: Voter MUST present PVC and be accredited via BVAS. No PVC = No voting.'},
-    'FAQ-006': {'citation': 'INEC Regulations and Guidelines, Clause 28', 'rule': 'Queue closes at 2:30 PM. Any voter in line by 2:30 PM has inviolable right to vote.'},
+    'FAQ-005': {'citation': 'Electoral Act 2026, Section 47(2)', 'rule': 'Mandatory BVAS accreditation: Voter MUST present PVC and be accredited via BVAS. No PVC = No voting.'},
+    'FAQ-006': {'citation': 'INEC Regulations 2026, Reg 28 & 29 (Sec 46)', 'rule': 'Queue closes at 2:30 PM. Any voter in line by 2:30 PM has inviolable right to vote under Regulation 28.'},
     'FAQ-007': {'citation': 'INEC Polling Directory (Sec 42)', 'rule': 'Verify Polling Unit via official directory or SMS shortcode.'},
     'FAQ-008': {'citation': 'Electoral Act 2026, Section 122', 'rule': 'Ballot secrecy: Photographing or displaying marked ballot is an electoral offense.'},
-    'FAQ-009': {'citation': 'Electoral Act 2026, Section 54', 'rule': 'PWD accommodations: Visually impaired voters get Braille guide (EC30E PWD). Deaf voters get EC30PWD poster.'},
-    'FAQ-010': {'citation': 'Electoral Act 2026, Section 54(2)', 'rule': 'Voters with severe disabilities have statutory right to be assisted by an escort of their choice.'},
-    'FAQ-011': {'citation': 'Electoral Act 2026, Section 60', 'rule': 'Presiding Officer must publicly count ballots at PU, announce scores, and paste Form EC8A on wall.'},
+    'FAQ-009': {'citation': 'Electoral Act 2026, Section 54(1)', 'rule': 'PWD accommodations: Visually impaired voters get Braille guide (Form EC30E PWD). Deaf voters get Form EC30PWD poster.'},
+    'FAQ-010': {'citation': 'Electoral Act 2026, Section 54(2)', 'rule': 'Voters with severe disabilities have statutory right to be assisted by an escort of their choice (not party agents or officials).'},
+    'FAQ-011': {'citation': 'Electoral Act 2026, Section 60(1)–(5)', 'rule': 'Presiding Officer must publicly count ballots at PU (Sec 60(2)), announce scores aloud (Sec 60(3)), record on Form EC8A (Sec 60(1)), and paste copy on wall (Sec 60(5)).'},
     'FAQ-012': {'citation': 'Electoral Act 2026, Section 64', 'rule': 'Exclusive legal power: Only INEC and Returning Officers have authority to declare election results.'},
     'FAQ-013': {'citation': 'Electoral Act 2026, Section 121', 'rule': 'Vote buying and bribery carry severe criminal penalties. Report immediately.'},
     'FAQ-014': {'citation': 'Electoral Act 2026, Section 53 & 122', 'rule': 'Voting is strictly secret. Fold ballot inwardly and vertically to prevent ink smudging.'}

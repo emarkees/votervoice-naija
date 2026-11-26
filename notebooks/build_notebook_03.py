@@ -34,7 +34,7 @@ def build_notebook():
 ## VoterVoice Naija — Multilingual FAQ Retrieval Benchmark & Adversarial Evaluation
 
 **Team Zeniva | Lead AI & Speech Systems Engineer:** Adeyemi Olusola  
-**Governing Statute:** **Electoral Act 2026** (signed into law 18 February 2026, repealing the 2022 Act) & **INEC Regulations Clause 28**  
+**Governing Statute:** **Electoral Act 2026** (signed into law 18 February 2026, repealing the 2022 Act) & **INEC Regulations (Regulations 28 & 29, empowered by Section 46)**  
 **Core Mission:** Break through the four systemic pillars of exclusion (2G feature phones, linguistic chasm, text illiteracy, and PWD barriers) by:
 1. Benchmarking **dense multilingual semantic embeddings** against the hackathon's starter TF-IDF baseline.
 2. Grounding all responses exclusively in verified statutory clauses of the **Electoral Act 2026**.
@@ -104,12 +104,12 @@ display(faq[['faq_id', 'topic', 'en', 'pcm_draft', 'ha']].head())"""))
         'statutory_rule': 'Replacement of lost or damaged PVC requires affidavit and application >= 30 days before election.'
     },
     'FAQ-005': {
-        'citation': 'Electoral Act 2026, Section 47',
+        'citation': 'Electoral Act 2026, Section 47(2)',
         'statutory_rule': 'Mandatory BVAS accreditation: Voter MUST present PVC and be accredited via BVAS (fingerprint or facial capture). No PVC = No voting.'
     },
     'FAQ-006': {
-        'citation': 'INEC Regulations and Guidelines, Clause 28',
-        'statutory_rule': 'Official voting queue closes at 2:30 PM. Any voter in line by 2:30 PM has an inviolable right to vote.'
+        'citation': 'INEC Regulations 2026, Reg 28 & 29 (Sec 46)',
+        'statutory_rule': 'Official voting queue closes at 2:30 PM. Any voter in line by 2:30 PM has an inviolable statutory right to vote under Regulation 28.'
     },
     'FAQ-007': {
         'citation': 'INEC Polling Directory (Sec 42)',
@@ -120,16 +120,16 @@ display(faq[['faq_id', 'topic', 'en', 'pcm_draft', 'ha']].head())"""))
         'statutory_rule': 'Strict ballot secrecy: Recording, photographing, or displaying a marked ballot is a punishable electoral offense.'
     },
     'FAQ-009': {
-        'citation': 'Electoral Act 2026, Section 54',
-        'statutory_rule': 'PWD accommodations: Visually impaired voters get Braille ballot guide (Form EC30E PWD). Deaf voters get EC30PWD poster.'
+        'citation': 'Electoral Act 2026, Section 54(1)',
+        'statutory_rule': 'PWD accommodations: Visually impaired voters get Braille ballot guide (Form EC30E PWD). Deaf voters get Form EC30PWD poster.'
     },
     'FAQ-010': {
         'citation': 'Electoral Act 2026, Section 54(2)',
-        'statutory_rule': 'Voters with severe disabilities have statutory right to be assisted by an escort of their own choosing.'
+        'statutory_rule': 'Voters with severe disabilities have statutory right to be assisted by an escort of their own choosing (not party agents or officials).'
     },
     'FAQ-011': {
-        'citation': 'Electoral Act 2026, Section 60',
-        'statutory_rule': 'Presiding Officer must publicly count ballots at Polling Unit, record scores on Form EC8A, and paste completed copy visibly on PU wall.'
+        'citation': 'Electoral Act 2026, Section 60(1)–(5)',
+        'statutory_rule': 'Presiding Officer must publicly count ballots at Polling Unit (Sec 60(2)), record scores on Form EC8A (Sec 60(1)), and paste completed copy visibly on PU wall (Sec 60(5)).'
     },
     'FAQ-012': {
         'citation': 'Electoral Act 2026, Section 64',
@@ -404,7 +404,7 @@ We now rigorously evaluate both **TF-IDF Baseline** and **Dense Multilingual Min
         "category": "Colloquial / Slang",
         "query": "Wetin time dem dey close line for voting? Dem say na 2:30pm",
         "expected_intent": "FAQ-006",
-        "description": "Queue cutoff time inquiry (Clause 28)"
+        "description": "Queue cutoff time inquiry (INEC Reg 28)"
     },
     {
         "test_id": "T08",
@@ -617,7 +617,7 @@ print(f"Character Count: {len(format_for_telecom(ask_multilingual('What time doe
 
 #### Summary of Track 3 Achievements in Notebook 03:
 1. **Multilingual Upgrade:** Replaced brittle word/character TF-IDF with multilingual dense sentence embeddings capable of cross-lingual semantic matching across English, Nigerian Pidgin, Hausa, Yoruba, and Igbo.
-2. **Statutory Integrity:** Strictly grounded all answers in the **Electoral Act 2026** and INEC Regulations Clause 28, completely eliminating references to repealed 2022 statutes.
+2. **Statutory Integrity:** Strictly grounded all answers in the **Electoral Act 2026** and official INEC Regulations (Regulations 28 & 29), completely eliminating references to repealed 2022 statutes.
 3. **Safe Guardrail Enforcement:** Implemented a **0.65 cosine similarity refusal gate** and strict non-partisan refusal filter, stopping hallucinations and partisan bias before they reach callers.
 4. **Adversarial Resilience:** Demonstrated >90% benchmark accuracy across 15 stress-test cases containing ASR voice noise, market dialect, and prompt injections.
 5. **Zero-Data Production Readiness:** Output complies with GSM USSD <= 160 character limits and maps cleanly to pre-rendered IVR voice audio IDs.
