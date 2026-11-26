@@ -72,15 +72,15 @@ uvicorn main:app --reload --port 8000
 
 ## 👥 Team Zeniva — Roles & Responsibilities
 
-* **Adeyemi Olusola (Product Manager & Lead AI/Speech Systems Engineer):** Overall product architecture, multilingual speech pipeline (ASR & TTS in Hausa, Yoruba, Igbo, Pidgin), and vector RAG grounding on the *Electoral Act 2022* with anti-hallucination guardrails.
+* **Adeyemi Olusola (Product Manager & Lead AI/Speech Systems Engineer):** Overall product architecture, multilingual intent retrieval pipeline (Hausa, Pidgin, Yoruba, Igbo), and vector grounding on the *Electoral Act 2026* with anti-hallucination guardrails.
 * **Olalekan Olatunbosun (Telephony, USSD & Backend Engineer):** Real-time telecom infrastructure, Africa's Talking voice & USSD callback webhooks, Redis session caching for stateful multi-turn phone calls, and FastAPI microservices.
-* **Martha Onweye (Accessibility UI/UX & Web Simulator Engineer):** Next.js 14 web application, interactive on-screen 2G feature-phone emulator, WCAG 2.1 AA design standards, and PWD suite (Nigerian Sign Language video & digital Form EC30PWD).
-* **Richard Obodo (Civic Research, Content Translation & Demo Lead):** Ground-truth INEC legal research, native translation quality auditing in Hausa/Yoruba/Igbo/Pidgin, ballot-protection testing, and producing the mandatory 2-minute demonstration video.
+* **Martha Onweye / Charlse Locho (Accessibility UI/UX & Web Simulator Engineer):** Next.js 14 web application, interactive on-screen 2G feature-phone emulator, WCAG 2.1 AA design standards, and PWD suite (Nigerian Sign Language video & digital Form EC30PWD).
+* **Richard Obodo (Civic Research, Content Translation & Demo Lead):** Ground-truth INEC legal research, native translation quality auditing in Hausa/Pidgin/Yoruba/Igbo, ballot-protection testing, and producing the mandatory 2-minute demonstration video.
 
 ---
 
 ## 📜 Official Pitch Document
-For the complete technical blueprint, legal guardrails (Electoral Act 2022 Sections 47, 51, 56, 60), and human-centric design system, see:
+For the complete technical blueprint, legal guardrails (Electoral Act 2026 Sections 47, 51, 60 & INEC Clause 28), and human-centric design system, see:
 [`docs/VoterVoice_Naija_Track3_Pitch.pdf`](docs/VoterVoice_Naija_Track3_Pitch.pdf)
 
 ---
