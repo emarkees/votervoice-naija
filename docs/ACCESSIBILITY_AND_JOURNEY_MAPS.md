@@ -3,7 +3,7 @@
 > **Official Competition Track:** #AI4Elections Hackathon (Rise Networks) — **Track 3: Inclusive and Multilingual Electoral / Civic Technology**  
 > **Author:** Martha Onweye (Accessibility UI/UX & Web Simulator Engineer, Team Zeniva)  
 > **Supervised by:** Adeyemi Olusola (Lead AI Systems Engineer / Product Manager)  
-> **Legal Ground Truth:** **Electoral Act 2026** (signed 18 Feb 2026) & INEC Regulations Clause 28  
+> **Legal Ground Truth:** **Electoral Act 2026** (signed 18 Feb 2026) & INEC Regulations 28 & 29 (empowered by Section 46)  
 > **Accompanying Document:** [`docs/VoterVoice_Naija_Accessibility_UIUX_Specification.pdf`](file:///home/gamp/Music/votervoice-naija/docs/VoterVoice_Naija_Accessibility_UIUX_Specification.pdf)
 
 ---
@@ -97,8 +97,8 @@ Every single design choice in VoterVoice Naija maps directly to solving one of N
 - **Stage 1 (Discovery):** Opens VoterVoice; sees prominent high-contrast Deaf Accessibility icon (ear with slash).
 - **Stage 2 (Visual Rehearsal):** Clicks Form EC30PWD modal; steps through 5 visual cards showing accreditation, secrecy, and folding.
 - **Stage 3 (Ballot Secrecy):** Studies the Inward Vertical Fold card to prevent wet indelible ink from smudging into adjacent candidate box.
-- **Stage 4 (PU Arrival):** Arrives at PU; shows downloaded EC30PWD card to claim priority queue right under Electoral Act 2026 Section 54.
-- **Stage 5 (Open Count):** Stays past 2:30 PM to witness public counting and Form EC8A wall pasting under Section 60.
+- **Stage 4 (PU Arrival):** Arrives at PU; shows downloaded EC30PWD card to claim priority queue right under Electoral Act 2026 Section 54(1)–(2).
+- **Stage 5 (Open Count):** Stays past 2:30 PM to witness public counting and Form EC8A wall pasting under Section 60(1)–(5).
 
 ### Journey 2: Mallam Musa (Rural Sokoto Farmer) — 2G Feature Phone USSD Journey
 - **Touchpoint:** Basic 2G "Yam Phone" (Nokia 105) | **Channel:** USSD GSM Signaling (`*384*24#`)
@@ -113,7 +113,7 @@ Every single design choice in VoterVoice Naija maps directly to solving one of N
 - **Stage 1 (Call):** Dials toll-free `0800-VOTE-NG`; telecom reverse-billing ensures caller airtime remains ₦0.00.
 - **Stage 2 (Language):** Hears multilingual prompt; presses `4` on keypad for Nigerian Pidgin.
 - **Stage 3 (Spoken Query):** Asks: *"Wetin time voting dey close? I dey market."* Backend matches FAQ-006 (confidence 0.73).
-- **Stage 4 (Spoken Answer):** Hears pre-rendered native audio: *"Queue dey close 2:30 PM. But if you dey line by 2:30 PM, you MUST vote by law (Clause 28)."*
+- **Stage 4 (Spoken Answer):** Hears pre-rendered native audio: *"Queue dey close 2:30 PM. But if you dey line by 2:30 PM, you MUST vote by law (INEC Reg 28)."*
 - **Stage 5 (Protection):** Joins voting line by 2:15 PM and successfully votes, citing official INEC regulations to queue marshals.
 
 ### Journey 4: Hackathon Judge / Evaluator — Interactive Simulator Evaluation Journey
