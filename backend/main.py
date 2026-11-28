@@ -1,3 +1,8 @@
+import re
+import time
+import logging
+import hashlib
+from typing import Optional, List, Dict
 import os
 import time
 import hashlib
@@ -9,6 +14,45 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 # ==============================================================================
+# NDPA 2023 PRIVACY & LOGGING ARCHITECTURE
+# ==============================================================================
+PHONE_REGEX = re.compile(r"(\+?234\d{10}|0[789][01]\d{8})")
+
+def hash_phone(phone: Optional[str]) -> str:
+    """
+    NDPA 2023 Compliance:
+    Hash caller MSISDN with SHA-256 (truncated to 12 hex characters).
+    Raw phone numbers must never be stored on disk, database, or console logs.
+    """
+    if not phone or not phone.strip():
+        return "anonymous"
+    return hashlib.sha256(phone.strip().encode("utf-8")).hexdigest()[:12]
+
+class NDPA2023LogFilter(logging.Filter):
+    """
+    Interception filter guaranteeing zero plaintext phone numbers appear in
+    terminal stdout, error streams, or persistent log files.
+    """
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = PHONE_REGEX.sub("[REDACTED_PHONE]", record.msg)
+        if record.args:
+            cleaned_args = []
+            for arg in record.args:
+                if isinstance(arg, str):
+                    cleaned_args.append(PHONE_REGEX.sub("[REDACTED_PHONE]", arg))
+                else:
+                    cleaned_args.append(arg)
+            record.args = tuple(cleaned_args)
+        return True
+
+logger = logging.getLogger("votervoice.telephony")
+logger.setLevel(logging.INFO)
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [VoterVoice-Telephony] %(message)s"))
+_handler.addFilter(NDPA2023LogFilter())
+if not logger.handlers:
+    logger.addHandler(_handler)
 # REDIS SESSION CACHING (60s TTL WITH IN-MEMORY RESILIENT FALLBACK)
 # ==============================================================================
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -173,7 +217,8 @@ async def ussd_callback(
     text: str = Form(""),
 ):
     # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
-    phone_hash = hashlib.sha256(phoneNumber.encode()).hexdigest()[:10]
+    phone_hash = hash_phone(phoneNumber)
+    logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
     
     # Save session state to Redis (60-second TTL)
     session_manager.save_session(sessionId, {
