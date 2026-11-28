@@ -206,16 +206,57 @@ def read_root():
 def health_check():
     return {"status": "ok", "timestamp": int(time.time())}
 
+# ---------------------------------------------------------------------------
+# USSD 2G Concise Legal Responses (Strictly <= 160 chars GSM Standard)
+# Grounded in Electoral Act 2026 & current INEC published regulations
+# ---------------------------------------------------------------------------
+USSD_RESPONSES = {
+    # English (1)
+    ("1", "1"): "END Thumbprint within box & fold inward vertically. Officials must paste Form EC8A on wall. [Sec 60]",
+    ("1", "2"): "END Any voter on queue by 2:30pm has statutory right to vote. [INEC Reg 28]",
+    ("1", "3"): "END BVAS is mandatory. If broken & not replaced in 24hrs, election is rerun. [Electoral Act 2026, Sec 47]",
+    ("1", "4"): "END PWDs have priority voting, Braille guide EC30E & right to an assistant. [Electoral Act 2026, Sec 54]",
+    
+    # Pidgin (2)
+    ("2", "1"): "END Make thumbprint inside box & fold am straight. Presiding Officer must paste Form EC8A for wall. [Sec 60]",
+    ("2", "2"): "END If you dey line by 2:30pm, dem must let you vote by force. Na your right. [INEC Reg 28]",
+    ("2", "3"): "END BVAS na must. If e spoil and dem no change am in 24hrs, election go hold again. [Sec 47]",
+    ("2", "4"): "END People with disability get priority, Braille guide EC30E & right to choose who go help dem. [Sec 54]",
+
+    # Hausa (3)
+    ("3", "1"): "END Danna yatsa a cikin akwati kuma ninke tsaye. Dole a manna Form EC8A a jikin bango. [Sec 60]",
+    ("3", "2"): "END Duk wanda ke kan layi da karfe 2:30 na rana yana da hakkin kada kuri'a. [INEC Reg 28]",
+    ("3", "3"): "END BVAS tilas ne. Idan ya lalace ba a canza shi a sa'o'i 24 ba, za a sake zabe. [Sec 47]",
+    ("3", "4"): "END Masu bukata ta musamman suna da fifiko, takardar Braille EC30E da mataimaki. [Sec 54]",
+}
+
 # Africa's Talking USSD Webhook
 # POST /api/ussd
 # Africa's Talking delivers Form Data: sessionId, serviceCode, phoneNumber, text
-@app.post("/api/ussd")
+@app.post("/api/ussd", response_class=PlainTextResponse)
 async def ussd_callback(
-    sessionId: str = Form(...),
-    serviceCode: str = Form(...),
-    phoneNumber: str = Form(...),
-    text: str = Form(""),
+    request: Request,
+    sessionId: Optional[str] = Form(None),
+    serviceCode: Optional[str] = Form(None),
+    phoneNumber: Optional[str] = Form(None),
+    text: Optional[str] = Form(""),
 ):
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            sessionId = body.get("sessionId", sessionId or "sim-session")
+            serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
+            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
+            text = body.get("text", text or "")
+        except Exception:
+            pass
+
+    sessionId = sessionId or "unknown-session"
+    serviceCode = serviceCode or "*384*24#"
+    phoneNumber = phoneNumber or "+2340000000000"
+    text = text or ""
+
     # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
     phone_hash = hash_phone(phoneNumber)
     logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
@@ -227,72 +268,62 @@ async def ussd_callback(
         "service_code": serviceCode,
     })
     
-    parts = text.split("*") if text else []
+    clean_text = text.strip()
+    parts = clean_text.split("*") if clean_text else []
     level = len(parts)
 
     response = ""
 
-    if text == "":
-        # Main Welcome Menu
+    if clean_text == "":
+        # Level 0: Welcome Menu
         response = (
             "CON Welcome to VoterVoice Naija\n"
-            "Official 2026 Electoral Info:\n"
             "1. English\n"
             "2. Pidgin\n"
             "3. Hausa"
         )
     elif level == 1:
-        lang_choice = parts[0]
+        lang_choice = parts[0].strip()
         if lang_choice == "1":  # English
             response = (
-                "CON VoterVoice (English):\n"
-                "1. Check Polling Unit Rules\n"
-                "2. 2:30 PM Queue Right\n"
-                "3. BVAS 24hr Replacement Rule\n"
-                "4. PWD & Braille Ballot Info"
+                "CON 1. Polling Rules\n"
+                "2. 2:30pm Queue Right\n"
+                "3. BVAS 24hr Rule\n"
+                "4. PWD Support"
             )
         elif lang_choice == "2":  # Pidgin
             response = (
-                "CON VoterVoice (Pidgin):\n"
-                "1. Wetin Be Polling Unit Rules\n"
-                "2. 2:30 PM Queue Right\n"
-                "3. BVAS 24hr Replacement Rule\n"
-                "4. PWD & Help to Vote"
+                "CON 1. Voting Rule\n"
+                "2. 2:30pm Queue Right\n"
+                "3. BVAS 24hr Rule\n"
+                "4. People with Disability"
             )
         elif lang_choice == "3":  # Hausa
             response = (
-                "CON VoterVoice (Hausa):\n"
-                "1. Dokokin Wurin Zabe\n"
-                "2. Dokar Layi ta 2:30 PM\n"
-                "3. Dokar BVAS ta Sa'o'i 24\n"
-                "4. Masu Bukata ta Musamman"
+                "CON 1. Dokokin Zabe\n"
+                "2. Layin 2:30pm\n"
+                "3. Dokar BVAS 24hr\n"
+                "4. Masu Buqata Ta Musamman"
             )
         else:
-            response = "END Invalid option selected. Dial *384*24# again."
+            response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
     elif level == 2:
-        lang_choice = parts[0]
-        action = parts[1]
+        lang_choice = parts[0].strip()
+        action = parts[1].strip()
         
-        lang_key = "en" if lang_choice == "1" else ("pcm" if lang_choice == "2" else "ha")
-        
-        if action == "1":
-            item = VERIFIED_INTENTS[2]  # valid thumbprint
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "2":
-            item = VERIFIED_INTENTS[1]  # 2:30 queue right
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "3":
-            item = VERIFIED_INTENTS[0]  # bvas rule
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "4":
-            item = VERIFIED_INTENTS[3]  # PWD info
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
+        answer = USSD_RESPONSES.get((lang_choice, action))
+        if answer:
+            response = answer
         else:
-            response = "END Invalid choice. Please redial."
+            response = "CON Invalid option. Please select 1, 2, 3, or 4:"
     else:
         response = "END Thank you for using VoterVoice Naija. Your vote is your power!"
 
-    return response
+    # GSM 160-Character Audit Guardrail
+    if len(response) > 160:
+        response = response[:157] + "..."
+
+    return PlainTextResponse(content=response, status_code=200)
 
 # Multilingual Retrieval Engine Query Endpoint
 # POST /api/query
