@@ -1,4 +1,5 @@
 from fastapi import FastAPI, Form, Request, HTTPException
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional, List, Dict
@@ -114,13 +115,32 @@ def health_check():
 # Africa's Talking USSD Webhook
 # POST /api/ussd
 # Africa's Talking delivers Form Data: sessionId, serviceCode, phoneNumber, text
-@app.post("/api/ussd")
+# Also supports JSON payloads from Martha's Web Simulator
+@app.post("/api/ussd", response_class=PlainTextResponse)
 async def ussd_callback(
-    sessionId: str = Form(...),
-    serviceCode: str = Form(...),
-    phoneNumber: str = Form(...),
-    text: str = Form(""),
+    request: Request,
+    sessionId: Optional[str] = Form(None),
+    serviceCode: Optional[str] = Form(None),
+    phoneNumber: Optional[str] = Form(None),
+    text: Optional[str] = Form(""),
 ):
+    # Support both Form Data (Africa's Talking) and JSON (Web Simulator)
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            sessionId = body.get("sessionId", sessionId or "sim-session")
+            serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
+            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
+            text = body.get("text", text or "")
+        except Exception:
+            pass
+
+    sessionId = sessionId or "unknown-session"
+    serviceCode = serviceCode or "*384*24#"
+    phoneNumber = phoneNumber or "+2340000000000"
+    text = text or ""
+
     # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
     phone_hash = hashlib.sha256(phoneNumber.encode()).hexdigest()[:10]
     
@@ -189,7 +209,7 @@ async def ussd_callback(
     else:
         response = "END Thank you for using VoterVoice Naija. Your vote is your power!"
 
-    return response
+    return PlainTextResponse(content=response, status_code=200)
 
 # Multilingual Retrieval Engine Query Endpoint
 # POST /api/query
