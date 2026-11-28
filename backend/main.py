@@ -233,6 +233,7 @@ USSD_RESPONSES = {
 # Africa's Talking USSD Webhook
 # POST /api/ussd
 # Africa's Talking delivers Form Data: sessionId, serviceCode, phoneNumber, text
+# Also supports JSON payloads from Martha's Web Simulator
 @app.post("/api/ussd", response_class=PlainTextResponse)
 async def ussd_callback(
     request: Request,
@@ -241,6 +242,7 @@ async def ussd_callback(
     phoneNumber: Optional[str] = Form(None),
     text: Optional[str] = Form(""),
 ):
+    # Support both Form Data (Africa's Talking) and JSON (Web Simulator)
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type:
         try:
