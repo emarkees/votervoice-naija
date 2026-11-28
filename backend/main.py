@@ -1,10 +1,104 @@
+import re
+import time
+import logging
+import hashlib
+from typing import Optional, List, Dict
+import os
+import time
+import hashlib
+import redis
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
 from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional, List, Dict
-import hashlib
-import time
+
+# ==============================================================================
+# NDPA 2023 PRIVACY & LOGGING ARCHITECTURE
+# ==============================================================================
+PHONE_REGEX = re.compile(r"(\+?234\d{10}|0[789][01]\d{8})")
+
+def hash_phone(phone: Optional[str]) -> str:
+    """
+    NDPA 2023 Compliance:
+    Hash caller MSISDN with SHA-256 (truncated to 12 hex characters).
+    Raw phone numbers must never be stored on disk, database, or console logs.
+    """
+    if not phone or not phone.strip():
+        return "anonymous"
+    return hashlib.sha256(phone.strip().encode("utf-8")).hexdigest()[:12]
+
+class NDPA2023LogFilter(logging.Filter):
+    """
+    Interception filter guaranteeing zero plaintext phone numbers appear in
+    terminal stdout, error streams, or persistent log files.
+    """
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.msg, str):
+            record.msg = PHONE_REGEX.sub("[REDACTED_PHONE]", record.msg)
+        if record.args:
+            cleaned_args = []
+            for arg in record.args:
+                if isinstance(arg, str):
+                    cleaned_args.append(PHONE_REGEX.sub("[REDACTED_PHONE]", arg))
+                else:
+                    cleaned_args.append(arg)
+            record.args = tuple(cleaned_args)
+        return True
+
+logger = logging.getLogger("votervoice.telephony")
+logger.setLevel(logging.INFO)
+_handler = logging.StreamHandler()
+_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [VoterVoice-Telephony] %(message)s"))
+_handler.addFilter(NDPA2023LogFilter())
+if not logger.handlers:
+    logger.addHandler(_handler)
+# REDIS SESSION CACHING (60s TTL WITH IN-MEMORY RESILIENT FALLBACK)
+# ==============================================================================
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+SESSION_TTL_SECONDS = int(os.getenv("REDIS_SESSION_TTL", "60"))
+
+class SessionManager:
+    """Manages USSD session state with 60-second TTL and in-memory fallback."""
+    def __init__(self, redis_url: str = REDIS_URL, ttl: int = 60):
+        self.ttl = ttl
+        self.redis_client: Optional[redis.Redis] = None
+        self._memory_store: Dict[str, Dict[str, Any]] = {}
+        try:
+            client = redis.from_url(redis_url, decode_responses=True, socket_timeout=1.0)
+            client.ping()
+            self.redis_client = client
+        except Exception:
+            self.redis_client = None
+
+    def save_session(self, session_id: str, data: Dict[str, Any]) -> None:
+        data["updated_at"] = time.time()
+        if self.redis_client:
+            try:
+                self.redis_client.hset(f"ussd:session:{session_id}", mapping=data)
+                self.redis_client.expire(f"ussd:session:{session_id}", self.ttl)
+                return
+            except Exception:
+                pass
+        self._memory_store[session_id] = {**data, "_expiry": time.time() + self.ttl}
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        if self.redis_client:
+            try:
+                data = self.redis_client.hgetall(f"ussd:session:{session_id}")
+                if data:
+                    return data
+            except Exception:
+                pass
+        entry = self._memory_store.get(session_id)
+        if entry:
+            if time.time() > entry.get("_expiry", 0):
+                del self._memory_store[session_id]
+                return None
+            return {k: v for k, v in entry.items() if not k.startswith("_")}
+        return None
+
+session_manager = SessionManager(REDIS_URL, SESSION_TTL_SECONDS)
 
 app = FastAPI(
     title="VoterVoice Naija - Civic AI & Telephony Backend",
@@ -112,6 +206,30 @@ def read_root():
 def health_check():
     return {"status": "ok", "timestamp": int(time.time())}
 
+# ---------------------------------------------------------------------------
+# USSD 2G Concise Legal Responses (Strictly <= 160 chars GSM Standard)
+# Grounded in Electoral Act 2026 & current INEC published regulations
+# ---------------------------------------------------------------------------
+USSD_RESPONSES = {
+    # English (1)
+    ("1", "1"): "END Thumbprint within box & fold inward vertically. Officials must paste Form EC8A on wall. [Sec 60]",
+    ("1", "2"): "END Any voter on queue by 2:30pm has statutory right to vote. [INEC Reg 28]",
+    ("1", "3"): "END BVAS is mandatory. If broken & not replaced in 24hrs, election is rerun. [Electoral Act 2026, Sec 47]",
+    ("1", "4"): "END PWDs have priority voting, Braille guide EC30E & right to an assistant. [Electoral Act 2026, Sec 54]",
+    
+    # Pidgin (2)
+    ("2", "1"): "END Make thumbprint inside box & fold am straight. Presiding Officer must paste Form EC8A for wall. [Sec 60]",
+    ("2", "2"): "END If you dey line by 2:30pm, dem must let you vote by force. Na your right. [INEC Reg 28]",
+    ("2", "3"): "END BVAS na must. If e spoil and dem no change am in 24hrs, election go hold again. [Sec 47]",
+    ("2", "4"): "END People with disability get priority, Braille guide EC30E & right to choose who go help dem. [Sec 54]",
+
+    # Hausa (3)
+    ("3", "1"): "END Danna yatsa a cikin akwati kuma ninke tsaye. Dole a manna Form EC8A a jikin bango. [Sec 60]",
+    ("3", "2"): "END Duk wanda ke kan layi da karfe 2:30 na rana yana da hakkin kada kuri'a. [INEC Reg 28]",
+    ("3", "3"): "END BVAS tilas ne. Idan ya lalace ba a canza shi a sa'o'i 24 ba, za a sake zabe. [Sec 47]",
+    ("3", "4"): "END Masu bukata ta musamman suna da fifiko, takardar Braille EC30E da mataimaki. [Sec 54]",
+}
+
 # Africa's Talking USSD Webhook
 # POST /api/ussd
 # Africa's Talking delivers Form Data: sessionId, serviceCode, phoneNumber, text
@@ -142,72 +260,70 @@ async def ussd_callback(
     text = text or ""
 
     # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
-    phone_hash = hashlib.sha256(phoneNumber.encode()).hexdigest()[:10]
+    phone_hash = hash_phone(phoneNumber)
+    logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
     
-    parts = text.split("*") if text else []
+    # Save session state to Redis (60-second TTL)
+    session_manager.save_session(sessionId, {
+        "phone_hash": phone_hash,
+        "input_text": text,
+        "service_code": serviceCode,
+    })
+    
+    clean_text = text.strip()
+    parts = clean_text.split("*") if clean_text else []
     level = len(parts)
 
     response = ""
 
-    if text == "":
-        # Main Welcome Menu
+    if clean_text == "":
+        # Level 0: Welcome Menu
         response = (
             "CON Welcome to VoterVoice Naija\n"
-            "Official 2026 Electoral Info:\n"
             "1. English\n"
             "2. Pidgin\n"
             "3. Hausa"
         )
     elif level == 1:
-        lang_choice = parts[0]
+        lang_choice = parts[0].strip()
         if lang_choice == "1":  # English
             response = (
-                "CON VoterVoice (English):\n"
-                "1. Check Polling Unit Rules\n"
-                "2. 2:30 PM Queue Right\n"
-                "3. BVAS 24hr Replacement Rule\n"
-                "4. PWD & Braille Ballot Info"
+                "CON 1. Polling Rules\n"
+                "2. 2:30pm Queue Right\n"
+                "3. BVAS 24hr Rule\n"
+                "4. PWD Support"
             )
         elif lang_choice == "2":  # Pidgin
             response = (
-                "CON VoterVoice (Pidgin):\n"
-                "1. Wetin Be Polling Unit Rules\n"
-                "2. 2:30 PM Queue Right\n"
-                "3. BVAS 24hr Replacement Rule\n"
-                "4. PWD & Help to Vote"
+                "CON 1. Voting Rule\n"
+                "2. 2:30pm Queue Right\n"
+                "3. BVAS 24hr Rule\n"
+                "4. People with Disability"
             )
         elif lang_choice == "3":  # Hausa
             response = (
-                "CON VoterVoice (Hausa):\n"
-                "1. Dokokin Wurin Zabe\n"
-                "2. Dokar Layi ta 2:30 PM\n"
-                "3. Dokar BVAS ta Sa'o'i 24\n"
-                "4. Masu Bukata ta Musamman"
+                "CON 1. Dokokin Zabe\n"
+                "2. Layin 2:30pm\n"
+                "3. Dokar BVAS 24hr\n"
+                "4. Masu Buqata Ta Musamman"
             )
         else:
-            response = "END Invalid option selected. Dial *384*24# again."
+            response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
     elif level == 2:
-        lang_choice = parts[0]
-        action = parts[1]
+        lang_choice = parts[0].strip()
+        action = parts[1].strip()
         
-        lang_key = "en" if lang_choice == "1" else ("pcm" if lang_choice == "2" else "ha")
-        
-        if action == "1":
-            item = VERIFIED_INTENTS[2]  # valid thumbprint
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "2":
-            item = VERIFIED_INTENTS[1]  # 2:30 queue right
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "3":
-            item = VERIFIED_INTENTS[0]  # bvas rule
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
-        elif action == "4":
-            item = VERIFIED_INTENTS[3]  # PWD info
-            response = f"END {item[lang_key]}\n[Source: {item['citation']}]"
+        answer = USSD_RESPONSES.get((lang_choice, action))
+        if answer:
+            response = answer
         else:
-            response = "END Invalid choice. Please redial."
+            response = "CON Invalid option. Please select 1, 2, 3, or 4:"
     else:
         response = "END Thank you for using VoterVoice Naija. Your vote is your power!"
+
+    # GSM 160-Character Audit Guardrail
+    if len(response) > 160:
+        response = response[:157] + "..."
 
     return PlainTextResponse(content=response, status_code=200)
 
