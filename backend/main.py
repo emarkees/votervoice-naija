@@ -1,9 +1,60 @@
+import os
+import time
+import hashlib
+import redis
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
+from fastapi.responses import PlainTextResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from typing import Optional, List, Dict
-import hashlib
-import time
+
+# ==============================================================================
+# REDIS SESSION CACHING (60s TTL WITH IN-MEMORY RESILIENT FALLBACK)
+# ==============================================================================
+REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+SESSION_TTL_SECONDS = int(os.getenv("REDIS_SESSION_TTL", "60"))
+
+class SessionManager:
+    """Manages USSD session state with 60-second TTL and in-memory fallback."""
+    def __init__(self, redis_url: str = REDIS_URL, ttl: int = 60):
+        self.ttl = ttl
+        self.redis_client: Optional[redis.Redis] = None
+        self._memory_store: Dict[str, Dict[str, Any]] = {}
+        try:
+            client = redis.from_url(redis_url, decode_responses=True, socket_timeout=1.0)
+            client.ping()
+            self.redis_client = client
+        except Exception:
+            self.redis_client = None
+
+    def save_session(self, session_id: str, data: Dict[str, Any]) -> None:
+        data["updated_at"] = time.time()
+        if self.redis_client:
+            try:
+                self.redis_client.hset(f"ussd:session:{session_id}", mapping=data)
+                self.redis_client.expire(f"ussd:session:{session_id}", self.ttl)
+                return
+            except Exception:
+                pass
+        self._memory_store[session_id] = {**data, "_expiry": time.time() + self.ttl}
+
+    def get_session(self, session_id: str) -> Optional[Dict[str, Any]]:
+        if self.redis_client:
+            try:
+                data = self.redis_client.hgetall(f"ussd:session:{session_id}")
+                if data:
+                    return data
+            except Exception:
+                pass
+        entry = self._memory_store.get(session_id)
+        if entry:
+            if time.time() > entry.get("_expiry", 0):
+                del self._memory_store[session_id]
+                return None
+            return {k: v for k, v in entry.items() if not k.startswith("_")}
+        return None
+
+session_manager = SessionManager(REDIS_URL, SESSION_TTL_SECONDS)
 
 app = FastAPI(
     title="VoterVoice Naija - Civic AI & Telephony Backend",
@@ -123,6 +174,13 @@ async def ussd_callback(
 ):
     # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
     phone_hash = hashlib.sha256(phoneNumber.encode()).hexdigest()[:10]
+    
+    # Save session state to Redis (60-second TTL)
+    session_manager.save_session(sessionId, {
+        "phone_hash": phone_hash,
+        "input_text": text,
+        "service_code": serviceCode,
+    })
     
     parts = text.split("*") if text else []
     level = len(parts)
