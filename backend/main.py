@@ -1,11 +1,9 @@
+import os
 import re
 import time
 import logging
 import hashlib
-from typing import Optional, List, Dict
-import os
-import time
-import hashlib
+import hmac
 import redis
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
@@ -14,19 +12,24 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 # ==============================================================================
-# NDPA 2023 PRIVACY & LOGGING ARCHITECTURE
+# NDPA 2023 PRIVACY, KEYED HASHING & LOGGING ARCHITECTURE
 # ==============================================================================
 PHONE_REGEX = re.compile(r"(\+?234\d{10}|0[789][01]\d{8})")
+PHONE_HASH_SALT = os.getenv("PHONE_HASH_SALT", "").strip()
 
 def hash_phone(phone: Optional[str]) -> str:
     """
     NDPA 2023 Compliance:
-    Hash caller MSISDN with SHA-256 (truncated to 12 hex characters).
+    Hash caller MSISDN with SHA-256 (or keyed HMAC-SHA256 if PHONE_HASH_SALT is set).
+    Truncated to 12 hex characters.
     Raw phone numbers must never be stored on disk, database, or console logs.
     """
     if not phone or not phone.strip():
         return "anonymous"
-    return hashlib.sha256(phone.strip().encode("utf-8")).hexdigest()[:12]
+    cleaned = phone.strip()
+    if PHONE_HASH_SALT:
+        return hmac.new(PHONE_HASH_SALT.encode("utf-8"), cleaned.encode("utf-8"), hashlib.sha256).hexdigest()[:12]
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:12]
 
 class NDPA2023LogFilter(logging.Filter):
     """
@@ -53,10 +56,20 @@ _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [VoterVoice
 _handler.addFilter(NDPA2023LogFilter())
 if not logger.handlers:
     logger.addHandler(_handler)
+
+# ==============================================================================
 # REDIS SESSION CACHING (60s TTL WITH IN-MEMORY RESILIENT FALLBACK)
 # ==============================================================================
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 SESSION_TTL_SECONDS = int(os.getenv("REDIS_SESSION_TTL", "60"))
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+
+def verify_webhook_token(request: Request) -> bool:
+    """Validates incoming webhook request if WEBHOOK_SECRET is configured."""
+    if not WEBHOOK_SECRET:
+        return True
+    token = request.headers.get("X-Webhook-Secret") or request.query_params.get("secret")
+    return token == WEBHOOK_SECRET
 
 class SessionManager:
     """Manages USSD session state with 60-second TTL and in-memory fallback."""
@@ -70,6 +83,15 @@ class SessionManager:
             self.redis_client = client
         except Exception:
             self.redis_client = None
+
+    def is_healthy(self) -> bool:
+        """Probe live Redis connectivity for healthchecks and monitoring."""
+        if self.redis_client:
+            try:
+                return bool(self.redis_client.ping())
+            except Exception:
+                return False
+        return False
 
     def save_session(self, session_id: str, data: Dict[str, Any]) -> None:
         data["updated_at"] = time.time()
@@ -106,10 +128,19 @@ app = FastAPI(
     version="1.0.0",
 )
 
-# Enable CORS for frontend web simulator
+# CORS Configuration (Strict Origins: Localhost & Vercel Preview/Production)
+DEFAULT_ORIGINS = [
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://votervoice-naija.vercel.app",
+]
+env_cors = os.getenv("CORS_ORIGINS", "")
+allowed_origins = [o.strip() for o in env_cors.split(",") if o.strip()] if env_cors else DEFAULT_ORIGINS
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=allowed_origins,
+    allow_origin_regex=r"https://votervoice-naija.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -204,7 +235,12 @@ def read_root():
 
 @app.get("/health")
 def health_check():
-    return {"status": "ok", "timestamp": int(time.time())}
+    redis_ok = session_manager.is_healthy()
+    return {
+        "status": "ok",
+        "redis": "connected" if redis_ok else "fallback_in_memory",
+        "timestamp": int(time.time()),
+    }
 
 # ---------------------------------------------------------------------------
 # USSD 2G Concise Legal Responses (Strictly <= 160 chars GSM Standard)
@@ -242,90 +278,105 @@ async def ussd_callback(
     phoneNumber: Optional[str] = Form(None),
     text: Optional[str] = Form(""),
 ):
-    # Support both Form Data (Africa's Talking) and JSON (Web Simulator)
-    content_type = request.headers.get("content-type", "")
-    if "application/json" in content_type:
-        try:
-            body = await request.json()
-            sessionId = body.get("sessionId", sessionId or "sim-session")
-            serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
-            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
-            text = body.get("text", text or "")
-        except Exception:
-            pass
+    # Security: Verify webhook secret token if configured
+    if WEBHOOK_SECRET and not verify_webhook_token(request):
+        logger.warning("Rejecting unauthorized USSD webhook request (missing/invalid secret).")
+        raise HTTPException(status_code=401, detail="Unauthorized: Invalid webhook secret")
 
-    sessionId = sessionId or "unknown-session"
-    serviceCode = serviceCode or "*384*24#"
-    phoneNumber = phoneNumber or "+2340000000000"
-    text = text or ""
+    try:
+        # Support both Form Data (Africa's Talking) and JSON (Web Simulator)
+        content_type = request.headers.get("content-type", "")
+        if "application/json" in content_type:
+            try:
+                body = await request.json()
+                sessionId = body.get("sessionId", sessionId or "sim-session")
+                serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
+                phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
+                text = body.get("text", text or "")
+            except Exception:
+                pass
 
-    # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
-    phone_hash = hash_phone(phoneNumber)
-    logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
-    
-    # Save session state to Redis (60-second TTL)
-    session_manager.save_session(sessionId, {
-        "phone_hash": phone_hash,
-        "input_text": text,
-        "service_code": serviceCode,
-    })
-    
-    clean_text = text.strip()
-    parts = clean_text.split("*") if clean_text else []
-    level = len(parts)
+        sessionId = sessionId or "unknown-session"
+        serviceCode = serviceCode or "*384*24#"
+        phoneNumber = phoneNumber or "+2340000000000"
+        text = text or ""
 
-    response = ""
-
-    if clean_text == "":
-        # Level 0: Welcome Menu
-        response = (
-            "CON Welcome to VoterVoice Naija\n"
-            "1. English\n"
-            "2. Pidgin\n"
-            "3. Hausa"
-        )
-    elif level == 1:
-        lang_choice = parts[0].strip()
-        if lang_choice == "1":  # English
-            response = (
-                "CON 1. Polling Rules\n"
-                "2. 2:30pm Queue Right\n"
-                "3. BVAS 24hr Rule\n"
-                "4. PWD Support"
-            )
-        elif lang_choice == "2":  # Pidgin
-            response = (
-                "CON 1. Voting Rule\n"
-                "2. 2:30pm Queue Right\n"
-                "3. BVAS 24hr Rule\n"
-                "4. People with Disability"
-            )
-        elif lang_choice == "3":  # Hausa
-            response = (
-                "CON 1. Dokokin Zabe\n"
-                "2. Layin 2:30pm\n"
-                "3. Dokar BVAS 24hr\n"
-                "4. Masu Buqata Ta Musamman"
-            )
-        else:
-            response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
-    elif level == 2:
-        lang_choice = parts[0].strip()
-        action = parts[1].strip()
+        # NDPA 2023 Compliance: Hash the phone number for anonymous session tracing
+        phone_hash = hash_phone(phoneNumber)
+        logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
         
-        answer = USSD_RESPONSES.get((lang_choice, action))
-        if answer:
-            response = answer
+        # Save session state to Redis (60-second TTL) with in-memory resilient fallback
+        session_manager.save_session(sessionId, {
+            "phone_hash": phone_hash,
+            "input_text": text,
+            "service_code": serviceCode,
+        })
+        
+        clean_text = text.strip()
+        parts = clean_text.split("*") if clean_text else []
+        level = len(parts)
+
+        response = ""
+
+        if clean_text == "":
+            # Level 0: Welcome Menu
+            response = (
+                "CON Welcome to VoterVoice Naija\n"
+                "1. English\n"
+                "2. Pidgin\n"
+                "3. Hausa"
+            )
+        elif level == 1:
+            lang_choice = parts[0].strip()
+            if lang_choice == "1":  # English
+                response = (
+                    "CON 1. Polling Rules\n"
+                    "2. 2:30pm Queue Right\n"
+                    "3. BVAS 24hr Rule\n"
+                    "4. PWD Support"
+                )
+            elif lang_choice == "2":  # Pidgin
+                response = (
+                    "CON 1. Voting Rule\n"
+                    "2. 2:30pm Queue Right\n"
+                    "3. BVAS 24hr Rule\n"
+                    "4. People with Disability"
+                )
+            elif lang_choice == "3":  # Hausa
+                response = (
+                    "CON 1. Dokokin Zabe\n"
+                    "2. Layin 2:30pm\n"
+                    "3. Dokar BVAS 24hr\n"
+                    "4. Masu Buqata Ta Musamman"
+                )
+            else:
+                response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
+        elif level == 2:
+            lang_choice = parts[0].strip()
+            action = parts[1].strip()
+            
+            answer = USSD_RESPONSES.get((lang_choice, action))
+            if answer:
+                response = answer
+            else:
+                response = "CON Invalid option. Please select 1, 2, 3, or 4:"
         else:
-            response = "CON Invalid option. Please select 1, 2, 3, or 4:"
-    else:
-        response = "END Thank you for using VoterVoice Naija. Your vote is your power!"
+            response = "END Thank you for using VoterVoice Naija. Your vote is your power!"
 
-    # GSM 160-Character Audit Guardrail
-    if len(response) > 160:
-        response = response[:157] + "..."
+        # GSM 160-Character Audit Guardrail
+        if len(response) > 160:
+            response = response[:157] + "..."
 
-    return PlainTextResponse(content=response, status_code=200)
+        return PlainTextResponse(content=response, status_code=200)
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("USSD Callback processing error: %s", exc)
+        return PlainTextResponse(
+            content="END Service temporarily unavailable. Please dial *384*24# again shortly.",
+            status_code=200,
+        )
 
 # Multilingual Retrieval Engine Query Endpoint
 # POST /api/query
