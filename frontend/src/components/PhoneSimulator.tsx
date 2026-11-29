@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Phone, PhoneOff, Volume2, ShieldCheck } from 'lucide-react';
+import { Phone, PhoneOff, Volume2, ShieldCheck, Eye } from 'lucide-react';
+import EC30PWDGuidanceModal from './EC30PWDGuidanceModal';
 import {
   createVoicePlaybackController,
   resolveVoicePrompt,
@@ -145,6 +146,7 @@ export default function PhoneSimulator() {
   const [dialedNumber, setDialedNumber] = useState('');
   const [callActive, setCallActive] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
   const [voiceState, setVoiceState] = useState<VoicePlaybackState>({
     status: 'idle',
     source: 'none',
@@ -619,6 +621,22 @@ export default function PhoneSimulator() {
             </span>
             <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Call →</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setPwdModalOpen(true)}
+            aria-label="Open Digital Form EC30PWD visual voting guidance"
+            className="w-full text-left bg-[#EFF6FF] hover:bg-[#DBEAFE] p-3 rounded-xl border border-[#93C5FD] flex items-center justify-between gap-3 transition-colors min-h-14"
+          >
+            <span className="flex items-center gap-2.5">
+              <Eye className="w-4 h-4 text-[#0369A1] shrink-0" aria-hidden="true" />
+              <span>
+                <span className="block text-xs font-bold text-[#0F172A]">Open EC30PWD Visual Guide</span>
+                <span className="block text-[11px] text-[#334155]">5-step visual guide for Deaf &amp; PWD voters</span>
+              </span>
+            </span>
+            <span className="text-xs font-bold text-[#0369A1] whitespace-nowrap">Open →</span>
+          </button>
         </div>
 
         <div className="bg-[#FAFBF9] border border-gray-200 rounded-xl p-3 text-xs space-y-1.5 text-[#334155]">
@@ -630,6 +648,8 @@ export default function PhoneSimulator() {
           <p className="text-[11px] text-[#64748B]">The browser sends a synthetic phone number for this demo, not a real caller number.</p>
         </div>
       </div>
+
+      <EC30PWDGuidanceModal isOpen={pwdModalOpen} onClose={() => setPwdModalOpen(false)} />
     </section>
   );
 }

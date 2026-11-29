@@ -1,0 +1,45 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+
+import {
+  classifyModalKeyDown,
+  EC30PWD_DISCLAIMER,
+  EC30PWD_GUIDANCE_STEPS,
+  EC30PWD_PWD_CONTEXT,
+  EC30PWD_SOURCES,
+  getNextStepIndex,
+  getPreviousStepIndex,
+} from './EC30PWDGuidanceModal';
+
+describe('EC30PWDGuidanceModal (PR 9)', () => {
+  it('contains the exact 5 INEC-grounded voting steps', () => {
+    assert.equal(EC30PWD_GUIDANCE_STEPS.length, 5);
+    assert.deepEqual(
+      EC30PWD_GUIDANCE_STEPS.map((s) => s.id),
+      ['accreditation', 'thumbprinting', 'secrecy', 'folding', 'casting'],
+    );
+    assert.ok(EC30PWD_GUIDANCE_STEPS[0].keyPoints.some((p) => p.includes('BVAS')));
+    assert.ok(EC30PWD_GUIDANCE_STEPS[3].summary.toLowerCase().includes('vertically inward'));
+  });
+
+  it('includes INEC sources, PWD context, and simplified-guide disclaimer', () => {
+    assert.equal(EC30PWD_SOURCES.length, 2);
+    assert.ok(EC30PWD_SOURCES[0].url.includes('inecnigeria.org/voters/education'));
+    assert.ok(EC30PWD_PWD_CONTEXT.includes('EC30 PWD'));
+    assert.ok(EC30PWD_DISCLAIMER.includes('not the official physical EC30 PWD poster'));
+  });
+
+  it('bounds step progression between 0 and totalSteps - 1', () => {
+    assert.equal(getNextStepIndex(0, 5), 1);
+    assert.equal(getNextStepIndex(4, 5), 4);
+    assert.equal(getPreviousStepIndex(0), 0);
+    assert.equal(getPreviousStepIndex(3), 2);
+  });
+
+  it('handles Escape, ArrowRight, and ArrowLeft keyboard navigation', () => {
+    assert.deepEqual(classifyModalKeyDown('Escape', 2, 5), { action: 'close', nextIndex: 2 });
+    assert.deepEqual(classifyModalKeyDown('ArrowRight', 1, 5), { action: 'next', nextIndex: 2 });
+    assert.deepEqual(classifyModalKeyDown('ArrowLeft', 1, 5), { action: 'prev', nextIndex: 0 });
+    assert.deepEqual(classifyModalKeyDown('a', 1, 5), { action: 'none', nextIndex: 1 });
+  });
+});
