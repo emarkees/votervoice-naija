@@ -683,7 +683,7 @@ export default function PhoneSimulator() {
           <button
             type="button"
             onClick={launchUssd}
-            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
               highContrast
                 ? 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A] hover:bg-[#0F172A] hover:text-[#FAFBF9]'
                 : 'bg-[#F1F5F9] hover:bg-[#E2E8F0] border-gray-200 text-[#0F172A]'
@@ -699,7 +699,7 @@ export default function PhoneSimulator() {
           <button
             type="button"
             onClick={launchVoice}
-            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
               highContrast
                 ? 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A] hover:bg-[#0F172A] hover:text-[#FAFBF9]'
                 : 'bg-[#F0FDF4] hover:bg-[#DCFCE7] border-[#86EFAC] text-[#0A5A38]'
@@ -716,7 +716,7 @@ export default function PhoneSimulator() {
             type="button"
             onClick={() => setPwdModalOpen(true)}
             aria-label="Open Digital Form EC30PWD visual voting guidance"
-            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
               highContrast
                 ? 'bg-[#0F172A] text-[#FAFBF9] border-[#0F172A]'
                 : 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#93C5FD] text-[#0F172A]'

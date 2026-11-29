@@ -71,19 +71,32 @@ describe('Accessibility & High-Contrast Audit (PR 10)', () => {
       const buttonBlocks = src.split(/<button\b/).slice(1);
       assert.ok(buttonBlocks.length > 0, `Expected buttons in ${name}`);
       for (const block of buttonBlocks) {
-        const openingTagSlice = block.slice(0, 700);
+        const openingTagSlice = block.slice(0, 750);
         assert.ok(
           openingTagSlice.includes('min-h-12') || openingTagSlice.includes('min-h-14'),
           `Button in ${name} missing >=48px min-h-12/min-h-14 class:\n<button${openingTagSlice.slice(0, 200)}`,
         );
+        assert.ok(
+          openingTagSlice.includes('min-w-12'),
+          `Button in ${name} missing >=48px min-w-12 class:\n<button${openingTagSlice.slice(0, 200)}`,
+        );
       }
     }
 
-    // ARIA & reduced-motion checks
+    // ARIA, focus-trap, mobile tab-grid, & reduced-motion checks
     assert.ok(simulatorSource.includes('aria-live="polite"'));
     assert.ok(simulatorSource.includes('focus-visible:outline'));
     assert.ok(modalSource.includes('role="dialog"'));
     assert.ok(modalSource.includes('aria-modal="true"'));
+    assert.ok(modalSource.includes('role="tabpanel"'));
+    assert.ok(modalSource.includes('previousFocusRef'));
+    assert.ok(modalSource.includes('}, [isOpen]);'));
+    assert.ok(modalSource.includes('onCloseRef'));
+    assert.ok(modalSource.includes('getStepTabIndex(selected)'));
+    assert.ok(modalSource.includes("event.key === 'Tab'"));
+    assert.ok(modalSource.includes('grid-cols-2 sm:grid-cols-5'));
+    assert.ok(modalSource.includes('min-h-12 py-2 inline-flex'));
+    assert.ok(modalSource.includes('focus-visible:outline'));
     assert.ok(cssSource.includes('prefers-reduced-motion: reduce'));
     assert.ok(cssSource.includes('data-high-contrast="true"'));
   });

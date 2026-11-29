@@ -118,6 +118,25 @@ export function classifyModalKeyDown(
   return { action: 'none', nextIndex: currentIndex };
 }
 
+export function resolveFocusTrapIndex(
+  focusableCount: number,
+  currentIndex: number,
+  shiftKey: boolean,
+): number | null {
+  if (focusableCount <= 0) return null;
+  if (shiftKey && currentIndex <= 0) {
+    return focusableCount - 1;
+  }
+  if (!shiftKey && currentIndex >= focusableCount - 1) {
+    return 0;
+  }
+  return null;
+}
+
+export function getStepTabIndex(isSelected: boolean): 0 | -1 {
+  return isSelected ? 0 : -1;
+}
+
 function StepIllustration({ stepId, highContrast }: { stepId: EC30PWDStep['id']; highContrast: boolean }) {
   const stroke = highContrast ? '#FAFBF9' : '#0F172A';
   const accent = highContrast ? '#FAFBF9' : '#008751';
@@ -208,26 +227,63 @@ export default function EC30PWDGuidanceModal({
   highContrast = false,
 }: EC30PWDGuidanceModalProps) {
   const [stepIndex, setStepIndex] = useState(0);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!isOpen) return;
+    previousFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     closeButtonRef.current?.focus();
 
+    return () => {
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusable = Array.from(
+          dialogRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        const currentIndex = document.activeElement instanceof HTMLElement
+          ? focusable.indexOf(document.activeElement)
+          : -1;
+        const nextFocusIndex = resolveFocusTrapIndex(focusable.length, currentIndex, event.shiftKey);
+        if (nextFocusIndex !== null) {
+          event.preventDefault();
+          focusable[nextFocusIndex]?.focus();
+          return;
+        }
+      }
+
       const result = classifyModalKeyDown(event.key, stepIndex, EC30PWD_GUIDANCE_STEPS.length);
       if (result.action === 'close') {
         event.preventDefault();
-        onClose();
+        onCloseRef.current();
       } else if (result.action === 'next' || result.action === 'prev') {
         event.preventDefault();
         setStepIndex(result.nextIndex);
+        if (
+          document.activeElement instanceof HTMLElement &&
+          tabRefs.current.includes(document.activeElement as HTMLButtonElement)
+        ) {
+          tabRefs.current[result.nextIndex]?.focus();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose, stepIndex]);
+  }, [isOpen, stepIndex]);
 
   if (!isOpen) return null;
 
@@ -241,6 +297,7 @@ export default function EC30PWDGuidanceModal({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="ec30pwd-guidance-title"
@@ -268,10 +325,10 @@ export default function EC30PWDGuidanceModal({
             type="button"
             onClick={onClose}
             aria-label="Close EC30PWD visual guidance modal"
-            className={`min-h-12 min-w-12 rounded-xl border-2 flex items-center justify-center font-bold transition-colors ${
+            className={`min-h-12 min-w-12 rounded-xl border-2 flex items-center justify-center font-bold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
               highContrast
-                ? 'border-[#FAFBF9] bg-[#0F172A] text-[#FAFBF9] hover:bg-[#1E293B]'
-                : 'border-[#0F172A] bg-white text-[#0F172A] hover:bg-gray-100'
+                ? 'border-[#FAFBF9] bg-[#0F172A] text-[#FAFBF9] hover:bg-[#1E293B] focus-visible:outline-[#FAFBF9]'
+                : 'border-[#0F172A] bg-white text-[#0F172A] hover:bg-gray-100 focus-visible:outline-[#0F172A]'
             }`}
           >
             <X className="w-5 h-5" aria-hidden="true" />
@@ -290,25 +347,31 @@ export default function EC30PWDGuidanceModal({
         </p>
 
         {/* 5-Step Tabs */}
-        <div className="grid grid-cols-5 gap-1.5 my-4" role="tablist" aria-label="Five voting steps">
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 my-4" role="tablist" aria-label="Five voting steps">
           {EC30PWD_GUIDANCE_STEPS.map((step, index) => {
             const selected = index === stepIndex;
             return (
               <button
                 key={step.id}
+                ref={(el) => {
+                  tabRefs.current[index] = el;
+                }}
                 type="button"
                 role="tab"
+                tabIndex={getStepTabIndex(selected)}
+                id={`ec30pwd-tab-${step.id}`}
+                aria-controls={`ec30pwd-panel-${step.id}`}
                 aria-selected={selected}
                 aria-label={`Step ${step.stepNumber}: ${step.title}`}
                 onClick={() => setStepIndex(index)}
-                className={`min-h-12 rounded-xl border-2 px-1.5 py-2 text-xs font-extrabold transition-colors ${
+                className={`min-h-12 min-w-12 rounded-xl border-2 px-2 py-2 text-xs font-extrabold transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
                   selected
                     ? highContrast
-                      ? 'bg-[#FAFBF9] text-[#0F172A] border-[#FAFBF9]'
-                      : 'bg-[#008751] text-white border-[#008751]'
+                      ? 'bg-[#FAFBF9] text-[#0F172A] border-[#FAFBF9] focus-visible:outline-[#FAFBF9]'
+                      : 'bg-[#008751] text-white border-[#008751] focus-visible:outline-[#0F172A]'
                     : highContrast
-                      ? 'bg-[#0F172A] text-[#FAFBF9] border-[#FAFBF9]/60 hover:border-[#FAFBF9]'
-                      : 'bg-white text-[#0F172A] border-gray-300 hover:border-[#0F172A]'
+                      ? 'bg-[#0F172A] text-[#FAFBF9] border-[#FAFBF9]/60 hover:border-[#FAFBF9] focus-visible:outline-[#FAFBF9]'
+                      : 'bg-white text-[#0F172A] border-gray-300 hover:border-[#0F172A] focus-visible:outline-[#0F172A]'
                 }`}
               >
                 {step.stepNumber}. {step.title.slice(0, 5)}
@@ -317,7 +380,12 @@ export default function EC30PWDGuidanceModal({
           })}
         </div>
 
-        {/* Visual Illustration */}
+        {/* Visual Illustration & Instructions */}
+        <div
+          role="tabpanel"
+          id={`ec30pwd-panel-${currentStep.id}`}
+          aria-labelledby={`ec30pwd-tab-${currentStep.id}`}
+        >
         <div
           className={`rounded-xl border-2 p-4 mb-4 ${
             highContrast ? 'bg-[#0F172A] border-[#FAFBF9]' : 'bg-white border-gray-300'
@@ -340,6 +408,7 @@ export default function EC30PWDGuidanceModal({
             <span>{EC30PWD_PWD_CONTEXT}</span>
           </div>
         </div>
+        </div>
 
         {/* Source References */}
         <div className="mt-4 pt-3 border-t border-current/20 text-xs space-y-1">
@@ -351,7 +420,7 @@ export default function EC30PWDGuidanceModal({
                   href={source.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 underline font-medium"
+                  className="min-h-12 py-2 inline-flex items-center gap-1.5 underline font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
                 >
                   <span>{source.label}</span>
                   <ExternalLink className="w-3 h-3" aria-hidden="true" />
@@ -368,10 +437,10 @@ export default function EC30PWDGuidanceModal({
             onClick={() => setStepIndex((prev) => getPreviousStepIndex(prev))}
             disabled={stepIndex === 0}
             aria-label="Previous step"
-            className={`min-h-12 px-4 rounded-xl border-2 font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 disabled:opacity-40 ${
+            className={`min-h-12 min-w-12 px-4 rounded-xl border-2 font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
               highContrast
-                ? 'border-[#FAFBF9] bg-[#0F172A] text-[#FAFBF9]'
-                : 'border-[#0F172A] bg-white text-[#0F172A]'
+                ? 'border-[#FAFBF9] bg-[#0F172A] text-[#FAFBF9] focus-visible:outline-[#FAFBF9]'
+                : 'border-[#0F172A] bg-white text-[#0F172A] focus-visible:outline-[#0F172A]'
             }`}
           >
             <ChevronLeft className="w-4 h-4" aria-hidden="true" />
@@ -383,10 +452,10 @@ export default function EC30PWDGuidanceModal({
               type="button"
               onClick={() => setStepIndex((prev) => getNextStepIndex(prev, totalSteps))}
               aria-label="Next step"
-              className={`min-h-12 px-5 rounded-xl border-2 font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 ${
+              className={`min-h-12 min-w-12 px-5 rounded-xl border-2 font-bold text-xs sm:text-sm inline-flex items-center gap-1.5 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
                 highContrast
-                  ? 'border-[#FAFBF9] bg-[#FAFBF9] text-[#0F172A]'
-                  : 'border-[#008751] bg-[#008751] text-white'
+                  ? 'border-[#FAFBF9] bg-[#FAFBF9] text-[#0F172A] focus-visible:outline-[#FAFBF9]'
+                  : 'border-[#008751] bg-[#008751] text-white focus-visible:outline-[#0F172A]'
               }`}
             >
               Next
@@ -397,10 +466,10 @@ export default function EC30PWDGuidanceModal({
               type="button"
               onClick={onClose}
               aria-label="Finish visual guide"
-              className={`min-h-12 px-5 rounded-xl border-2 font-bold text-xs sm:text-sm ${
+              className={`min-h-12 min-w-12 px-5 rounded-xl border-2 font-bold text-xs sm:text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 ${
                 highContrast
-                  ? 'border-[#FAFBF9] bg-[#FAFBF9] text-[#0F172A]'
-                  : 'border-[#008751] bg-[#008751] text-white'
+                  ? 'border-[#FAFBF9] bg-[#FAFBF9] text-[#0F172A] focus-visible:outline-[#FAFBF9]'
+                  : 'border-[#008751] bg-[#008751] text-white focus-visible:outline-[#0F172A]'
               }`}
             >
               Done

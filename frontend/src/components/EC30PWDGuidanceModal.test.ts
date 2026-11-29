@@ -9,6 +9,8 @@ import {
   EC30PWD_SOURCES,
   getNextStepIndex,
   getPreviousStepIndex,
+  getStepTabIndex,
+  resolveFocusTrapIndex,
 } from './EC30PWDGuidanceModal';
 
 describe('EC30PWDGuidanceModal (PR 9)', () => {
@@ -41,5 +43,18 @@ describe('EC30PWDGuidanceModal (PR 9)', () => {
     assert.deepEqual(classifyModalKeyDown('ArrowRight', 1, 5), { action: 'next', nextIndex: 2 });
     assert.deepEqual(classifyModalKeyDown('ArrowLeft', 1, 5), { action: 'prev', nextIndex: 0 });
     assert.deepEqual(classifyModalKeyDown('a', 1, 5), { action: 'none', nextIndex: 1 });
+  });
+
+  it('wraps Tab and Shift+Tab within the modal focus trap', () => {
+    assert.equal(resolveFocusTrapIndex(8, 7, false), 0);
+    assert.equal(resolveFocusTrapIndex(8, 0, true), 7);
+    assert.equal(resolveFocusTrapIndex(8, 3, false), null);
+    assert.equal(resolveFocusTrapIndex(8, 3, true), null);
+    assert.equal(resolveFocusTrapIndex(0, 0, false), null);
+  });
+
+  it('uses roving tabIndex for step tabs', () => {
+    assert.equal(getStepTabIndex(true), 0);
+    assert.equal(getStepTabIndex(false), -1);
   });
 });
