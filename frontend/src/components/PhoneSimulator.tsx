@@ -1,13 +1,81 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Phone, PhoneOff, Volume2, Globe, ShieldCheck, HelpCircle } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Phone, PhoneOff, Volume2, ShieldCheck } from 'lucide-react';
 
-interface USSDState {
-  active: boolean;
+type UssdStatus = 'idle' | 'connecting' | 'active' | 'ended' | 'error';
+
+interface UssdState {
+  status: UssdStatus;
   screenText: string;
-  sessionStage: 'root' | 'language_selected' | 'pu_lookup' | 'ballot_guide' | 'legal_rights' | 'pwd_guide';
-  selectedLang: string;
+}
+
+const SERVICE_CODE = '*384*24#';
+// This is synthetic simulator data, never a real caller's phone number.
+const SIMULATOR_PHONE_NUMBER = '+2348000000000';
+const REQUEST_TIMEOUT_MS = 15000;
+
+function getBackendBaseUrl(): string {
+  const configuredUrl = process.env.NEXT_PUBLIC_API_URL;
+  const fallbackUrl = process.env.NODE_ENV === 'development' ? 'http://localhost:8000' : '';
+  return (configuredUrl ?? fallbackUrl).trim().replace(/\/+$/, '');
+}
+
+function createSessionId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `web-${crypto.randomUUID()}`;
+  }
+
+  return `web-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
+async function postUssdRequest(sessionId: string, text: string): Promise<string> {
+  const backendBaseUrl = getBackendBaseUrl();
+  if (!backendBaseUrl) {
+    throw new Error('Backend URL is not configured. Set NEXT_PUBLIC_API_URL to the FastAPI server URL.');
+  }
+
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+  try {
+    const form = new URLSearchParams({
+      sessionId,
+      serviceCode: SERVICE_CODE,
+      phoneNumber: SIMULATOR_PHONE_NUMBER,
+      text,
+    });
+
+    const response = await fetch(`${backendBaseUrl}/api/ussd`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        Accept: 'text/plain',
+      },
+      body: form.toString(),
+      signal: controller.signal,
+    });
+
+    const responseText = (await response.text()).trim();
+    if (!response.ok) {
+      throw new Error(`Backend request failed (${response.status}).`);
+    }
+    if (!/^(CON|END)\s/.test(responseText)) {
+      throw new Error('The backend returned an unexpected USSD response. Expected CON or END.');
+    }
+
+    return responseText;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw new Error('The backend did not respond within 15 seconds. Please try again.');
+    }
+    if (error instanceof TypeError) {
+      throw new Error('Could not reach the backend. Check the backend URL, CORS settings and network connection.');
+    }
+    throw error;
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
 }
 
 export default function PhoneSimulator() {
@@ -17,277 +85,289 @@ export default function PhoneSimulator() {
   const [audioPrompt, setAudioPrompt] = useState('');
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [inputVal, setInputVal] = useState('');
-  const [ussd, setUssd] = useState<USSDState>({
-    active: false,
-    screenText: '',
-    sessionStage: 'root',
-    selectedLang: 'English',
-  });
+  const [sessionPath, setSessionPath] = useState('');
+  const [ussd, setUssd] = useState<UssdState>({ status: 'idle', screenText: '' });
+  const sessionIdRef = useRef<string | null>(null);
+  const pendingSessionPathRef = useRef<string | null>(null);
+  const responseInputRef = useRef<HTMLInputElement>(null);
 
-  // Call timer
+  const ussdVisible = ussd.status !== 'idle';
+  const ussdCanAcceptInput =
+    ussd.status === 'active' || (ussd.status === 'error' && pendingSessionPathRef.current !== null);
+
   useEffect(() => {
-    let timer: NodeJS.Timeout;
-    if (callActive) {
-      timer = setInterval(() => {
-        setCallDuration((prev) => prev + 1);
-      }, 1000);
-    } else {
+    if (!callActive) {
       setCallDuration(0);
+      return;
     }
-    return () => clearInterval(timer);
+
+    const timer = window.setInterval(() => {
+      setCallDuration((previous) => previous + 1);
+    }, 1000);
+
+    return () => window.clearInterval(timer);
   }, [callActive]);
 
-  // Web Speech API Voice synthesis helper
-  const speakText = (text: string, lang = 'en-US') => {
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = 0.95;
-      utterance.pitch = 1.0;
-      utterance.onstart = () => setIsSpeaking(true);
-      utterance.onend = () => setIsSpeaking(false);
-      utterance.onerror = () => setIsSpeaking(false);
-      window.speechSynthesis.speak(utterance);
+  const speakText = (text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+      setAudioPrompt('Speech playback is not available in this browser.');
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.rate = 0.95;
+    utterance.pitch = 1;
+    utterance.onstart = () => setIsSpeaking(true);
+    utterance.onend = () => setIsSpeaking(false);
+    utterance.onerror = () => setIsSpeaking(false);
+    window.speechSynthesis.speak(utterance);
+  };
+
+  const startUssdSession = async () => {
+    const sessionId = createSessionId();
+    sessionIdRef.current = sessionId;
+    pendingSessionPathRef.current = null;
+    setSessionPath('');
+    setInputVal('');
+    setUssd({ status: 'connecting', screenText: 'Connecting to VoterVoice Naija...' });
+
+    try {
+      const responseText = await postUssdRequest(sessionId, '');
+      setUssd({
+        status: responseText.startsWith('END ') ? 'ended' : 'active',
+        screenText: responseText,
+      });
+    } catch (error) {
+      setUssd({
+        status: 'error',
+        screenText: error instanceof Error ? error.message : 'The USSD request failed. Please try again.',
+      });
     }
   };
 
-  const handleKeyPress = (num: string) => {
-    if (ussd.active) {
-      setInputVal((prev) => prev + num);
-    } else if (callActive) {
-      handleVoiceDTMF(num);
-    } else {
-      setDialedNumber((prev) => prev + num);
+  const submitUssdChoice = async () => {
+    const choice = inputVal.trim();
+    const sessionId = sessionIdRef.current;
+    if (!choice || !sessionId || !ussdCanAcceptInput) return;
+
+    // On retry, reuse the exact unacknowledged path instead of appending the choice twice.
+    // Otherwise send the cumulative path expected by the agreed USSD contract.
+    const nextSessionPath = pendingSessionPathRef.current ?? (sessionPath ? `${sessionPath}*${choice}` : choice);
+    pendingSessionPathRef.current = nextSessionPath;
+    setUssd((previous) => ({ ...previous, status: 'connecting', screenText: 'Sending response...' }));
+
+    try {
+      const responseText = await postUssdRequest(sessionId, nextSessionPath);
+      setSessionPath(nextSessionPath);
+      pendingSessionPathRef.current = null;
+      setInputVal('');
+      setUssd({
+        status: responseText.startsWith('END ') ? 'ended' : 'active',
+        screenText: responseText,
+      });
+      if (!responseText.startsWith('END ')) {
+        responseInputRef.current?.focus();
+      }
+    } catch (error) {
+      setUssd({
+        status: 'error',
+        screenText: error instanceof Error ? error.message : 'The USSD request failed. Please try again.',
+      });
     }
+  };
+
+  const handleKeyPress = (key: string) => {
+    if (ussdCanAcceptInput) {
+      if (ussd.status === 'error') {
+        if (key === '#') void submitUssdChoice();
+        return;
+      }
+      if (key === '#') {
+        void submitUssdChoice();
+      } else {
+        setInputVal((previous) => previous + key);
+      }
+      return;
+    }
+
+    if (callActive) {
+      setAudioPrompt(`Key ${key} received. Approved voice prompts will be connected in the audio integration task.`);
+      return;
+    }
+
+    if (ussd.status === 'connecting' || ussd.status === 'ended') return;
+    setDialedNumber((previous) => previous + key);
   };
 
   const handleClear = () => {
-    if (ussd.active) {
-      setInputVal((prev) => prev.slice(0, -1));
-    } else {
-      setDialedNumber((prev) => prev.slice(0, -1));
+    if (ussdCanAcceptInput) {
+      if (ussd.status === 'error') return;
+      setInputVal((previous) => previous.slice(0, -1));
+      return;
     }
-  };
-
-  const handleCall = () => {
-    const trimmed = dialedNumber.trim();
-    if (trimmed === '*384*24#' || trimmed === '*384#' || trimmed === '*24#') {
-      // Start USSD session
-      setUssd({
-        active: true,
-        sessionStage: 'root',
-        selectedLang: 'English',
-        screenText:
-          'Welcome to VoterVoice Naija:\nSelect Language:\n1. Hausa\n2. Yoruba\n3. Igbo\n4. Pidgin\n5. English',
-      });
-      setInputVal('');
-    } else if (trimmed === '0800' || trimmed.startsWith('0800') || trimmed === '123') {
-      // Start IVR Voice Call
-      setCallActive(true);
-      const welcome =
-        'Welcome to VoterVoice Naija Toll-Free Electoral Information. Barka da zuwa. E kaabo. Nno. Press 1 for Hausa, 2 for Yoruba, 3 for Igbo, 4 for Pidgin, 5 for English.';
-      setAudioPrompt(welcome);
-      speakText(welcome);
-    } else {
-      // Fallback hint
-      setDialedNumber('*384*24#');
-    }
+    if (ussd.status === 'connecting') return;
+    setDialedNumber((previous) => previous.slice(0, -1));
   };
 
   const handleEndCall = () => {
     setCallActive(false);
-    setUssd({
-      active: false,
-      screenText: '',
-      sessionStage: 'root',
-      selectedLang: 'English',
-    });
-    setAudioPrompt('');
+    setUssd({ status: 'idle', screenText: '' });
+    setSessionPath('');
     setInputVal('');
+    setDialedNumber('');
+    setAudioPrompt('');
+    sessionIdRef.current = null;
+    pendingSessionPathRef.current = null;
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    setIsSpeaking(false);
   };
 
-  // USSD Menu State Machine
-  const handleUssdSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const choice = inputVal.trim();
-    setInputVal('');
-
-    if (ussd.sessionStage === 'root') {
-      let lang = 'English';
-      let menuText = '';
-      if (choice === '1') {
-        lang = 'Hausa';
-        menuText =
-          'VoterVoice Hausa:\n1. Nemi Rumfar Zabe (Find PU)\n2. Yadda Ake Kada Kuri\'a (Ballot Guide)\n3. Dokar BVAS & Karfe 2:30 (Legal Rights)\n4. Taimakon PWD\n0. Koma Baya';
-      } else if (choice === '2') {
-        lang = 'Yoruba';
-        menuText =
-          'VoterVoice Yoruba:\n1. Wa Ibuso Idibo (Find PU)\n2. Bi a se n d\'ibo (Ballot Guide)\n3. Eto BVAS & Ago 2:30 (Legal Rights)\n4. Eto PWD\n0. Pada Seyin';
-      } else if (choice === '3') {
-        lang = 'Igbo';
-        menuText =
-          'VoterVoice Igbo:\n1. Chọta Ebe Ime Ndi (Find PU)\n2. Otu Esi Atụ Vootu (Ballot Guide)\n3. Iwu BVAS & Elekere 2:30 (Legal Rights)\n4. Nkwado PWD\n0. Laghachi';
-      } else if (choice === '4') {
-        lang = 'Pidgin';
-        menuText =
-          'VoterVoice Pidgin:\n1. Find Polling Unit\n2. How to Vote & Fold Ballot\n3. BVAS & 2:30 PM Law\n4. PWD Support\n0. Go Back';
-      } else {
-        lang = 'English';
-        menuText =
-          'VoterVoice English:\n1. Find Polling Unit\n2. Ballot Marking & Fold Guide\n3. BVAS & 2:30 PM Cutoff Right\n4. PWD Assistance\n0. Back';
-      }
-      setUssd({
-        active: true,
-        sessionStage: 'language_selected',
-        selectedLang: lang,
-        screenText: menuText,
-      });
-    } else if (ussd.sessionStage === 'language_selected') {
-      if (choice === '1') {
-        // Find Polling Unit
-        setUssd((prev) => ({
-          ...prev,
-          sessionStage: 'pu_lookup',
-          screenText:
-            'POLLING UNIT LOOKUP:\nYour PU is: Ward 03, Polling Unit 008, Community Primary School.\nAccreditation: 8:30AM - 2:30PM.\nPress 0 to Back or # to Exit.',
-        }));
-      } else if (choice === '2') {
-        // Ballot guide / Inward Vertical fold
-        setUssd((prev) => ({
-          ...prev,
-          sessionStage: 'ballot_guide',
-          screenText:
-            'BALLOT FOLDING RULE:\n1. Thumbprint inside ONE party box only.\n2. Apply the INWARD VERTICAL FOLD (length-wise).\n3. Prevents ink smudging into another candidate box!\nPress 0 to Back.',
-        }));
-      } else if (choice === '3') {
-        // Legal rights / BVAS
-        setUssd((prev) => ({
-          ...prev,
-          sessionStage: 'legal_rights',
-          screenText:
-            'YOUR ELECTORAL RIGHTS:\n• Sec 56: If in queue by 2:30PM, you MUST be allowed to vote!\n• Sec 47: Insist on BVAS facial capture if fingerprint fails.\n• Sec 60: Wait for open PU count.\nPress 0 to Back.',
-        }));
-      } else if (choice === '4') {
-        // PWD Support
-        setUssd((prev) => ({
-          ...prev,
-          sessionStage: 'pwd_guide',
-          screenText:
-            'PWD ASSISTIVE GUIDE:\n• Priority queuing for elderly, nursing mothers & PWDs.\n• Form EC30PWD has pictorial guides for Deaf voters.\n• Blind voters have tactile guidance rights.\nPress 0 to Back.',
-        }));
-      } else if (choice === '0') {
-        setUssd({
-          active: true,
-          sessionStage: 'root',
-          selectedLang: 'English',
-          screenText:
-            'Welcome to VoterVoice Naija:\nSelect Language:\n1. Hausa\n2. Yoruba\n3. Igbo\n4. Pidgin\n5. English',
-        });
-      }
-    } else {
-      if (choice === '0') {
-        setUssd({
-          active: true,
-          sessionStage: 'root',
-          selectedLang: 'English',
-          screenText:
-            'Welcome to VoterVoice Naija:\nSelect Language:\n1. Hausa\n2. Yoruba\n3. Igbo\n4. Pidgin\n5. English',
-        });
-      } else {
-        handleEndCall();
-      }
+  const handleCall = () => {
+    if (ussd.status === 'active' || ussd.status === 'connecting') return;
+    const trimmed = dialedNumber.trim();
+    if (trimmed === SERVICE_CODE) {
+      void startUssdSession();
+      return;
     }
+
+    if (trimmed === '0800' || trimmed.startsWith('0800') || trimmed === '123') {
+      setCallActive(true);
+      const welcome = 'Welcome to VoterVoice Naija. Voice prompts will be connected using the approved audio files.';
+      setAudioPrompt(welcome);
+      speakText(welcome);
+      return;
+    }
+
+    setDialedNumber(SERVICE_CODE);
+    setUssd({ status: 'idle', screenText: '' });
   };
 
-  // IVR Voice DTMF Handler
-  const handleVoiceDTMF = (digit: string) => {
-    let response = '';
-    if (digit === '1') {
-      response =
-        'Barka da zuwa VoterVoice Hausa. Don Allah a lura: a zabi dan takara daya kacal, sannan a ninke takardar kada kuri\'a a tsaye domin kiyaye bata kuri\'a. Kowa da ke kan layi kafin karfe biyu da rabi na rana yana da ikon kada kuri\'a.';
-    } else if (digit === '2') {
-      response =
-        'E kaabo si VoterVoice Yoruba. E te ika si apoti egbe oselu kan soso. E kapa iwe ibo ni inaro lati d\'ena omi inki lati ba ibo je. Gbogbo eniyan ti o ba wa lori ila saaju ago meji abo osan ni eto lati dibo.';
-    } else if (digit === '3') {
-      response =
-        'Nno na VoterVoice Igbo. Biko tinye mkpịsị aka gị n\'otu igbe nke pati ị chọrọ. Pịaji akwụkwọ vootu gị n\'ogologo ka ink wee ghara imetụ pati ọzọ. Onye ọ bụla nọ n\'ahịrị tupu elekere abụọ na ọkara nke ehihie nwere ikike ịtụ vootu.';
-    } else if (digit === '4') {
-      response =
-        'Welcome to VoterVoice Naija Pidgin. Make sure say you thumbprint inside only one party box. Fold your ballot paper straight vertically make the wet ink no go touch another candidate box. If you dey queue by 2:30 PM, dem must allow you vote!';
-    } else {
-      response =
-        'VoterVoice English Guide: Always fold your ballot paper vertically inward so that wet indelible ink does not smear onto an opposing candidate\'s box. Under Section 56 of the Electoral Act 2022, every voter in the queue by 2:30 PM must be accredited and allowed to vote.';
+  const launchUssd = () => {
+    setDialedNumber(SERVICE_CODE);
+    void startUssdSession();
+  };
+
+  const launchVoice = () => {
+    setDialedNumber('0800');
+    setCallActive(true);
+    const welcome = 'Welcome to VoterVoice Naija. Voice prompts will be connected using the approved audio files.';
+    setAudioPrompt(welcome);
+    speakText(welcome);
+  };
+
+  const handleUssdFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void submitUssdChoice();
+  };
+
+  const handleHardwareKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    const isTextEntry = target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName);
+    if (isTextEntry) return;
+
+    if (/^[0-9*#]$/.test(event.key)) {
+      event.preventDefault();
+      handleKeyPress(event.key);
+    } else if (event.key === 'Backspace') {
+      event.preventDefault();
+      handleClear();
+    } else if (target.closest('button, a')) {
+      // Let focused controls keep their native Enter/Space activation behaviour.
+      return;
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      if (ussdCanAcceptInput) void submitUssdChoice();
+      else handleCall();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      handleEndCall();
     }
-    setAudioPrompt(response);
-    speakText(response);
   };
 
   return (
-    <div className="flex flex-col lg:flex-row items-center justify-center gap-8 p-4 max-w-5xl mx-auto">
-      {/* 2G Feature Phone Hardware Shell */}
-      <div className="w-[310px] bg-[#1E293B] rounded-[42px] p-4 shadow-2xl border-4 border-[#334155] relative">
-        {/* Speaker grill */}
-        <div className="flex justify-center mb-3">
-          <div className="w-12 h-1.5 bg-[#475569] rounded-full"></div>
+    <section
+      aria-label="VoterVoice Naija feature-phone simulator"
+      tabIndex={0}
+      onKeyDown={handleHardwareKeyDown}
+      className="flex flex-col lg:flex-row items-center justify-center gap-8 p-4 max-w-5xl mx-auto"
+    >
+      <div className="w-[310px] max-w-full bg-[#1E293B] rounded-[42px] p-4 shadow-2xl border-4 border-[#334155] relative">
+        <div className="flex justify-center mb-3" aria-hidden="true">
+          <div className="w-12 h-1.5 bg-[#475569] rounded-full" />
         </div>
 
-        {/* LCD Screen Container */}
-        <div className="bg-[#8FA882] border-4 border-[#0F172A] rounded-xl p-3 min-h-[175px] max-h-[175px] overflow-y-auto font-mono text-[#0F172A] shadow-inner text-xs leading-relaxed flex flex-col justify-between">
-          {ussd.active ? (
-            <div className="flex flex-col h-full justify-between">
-              <div className="whitespace-pre-line font-bold">{ussd.screenText}</div>
-              <form onSubmit={handleUssdSubmit} className="mt-2 flex gap-1 items-center border-t border-[#68825C] pt-1">
-                <span className="text-[10px] font-bold">&gt;</span>
-                <input
-                  type="text"
-                  value={inputVal}
-                  onChange={(e) => setInputVal(e.target.value)}
-                  placeholder="reply..."
-                  className="bg-transparent border-none outline-none text-xs font-mono font-bold w-full text-[#0F172A]"
-                  autoFocus
-                />
-                <button
-                  type="submit"
-                  className="bg-[#0F172A] text-[#8FA882] px-2 py-0.5 rounded text-[10px] font-bold uppercase"
-                >
-                  Send
-                </button>
-              </form>
+        <div
+          className="bg-[#8FA882] border-4 border-[#0F172A] rounded-xl p-3 min-h-[175px] max-h-[220px] overflow-y-auto font-mono text-[#0F172A] shadow-inner text-xs leading-relaxed flex flex-col justify-between"
+          role="status"
+          aria-live="polite"
+          aria-atomic="true"
+          aria-busy={ussd.status === 'connecting'}
+        >
+          {ussdVisible ? (
+            <div className="flex flex-col min-h-[145px] justify-between">
+              <div className="whitespace-pre-wrap break-words font-bold">{ussd.screenText}</div>
+              {ussdCanAcceptInput && (
+                <form onSubmit={handleUssdFormSubmit} className="mt-2 flex gap-1 items-center border-t border-[#68825C] pt-2">
+                  <label htmlFor="ussd-reply" className="text-[10px] font-bold">&gt;</label>
+                  <input
+                    ref={responseInputRef}
+                    id="ussd-reply"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={inputVal}
+                    onChange={(event) => setInputVal(event.target.value)}
+                    disabled={ussd.status === 'error'}
+                    placeholder="Enter choice"
+                    aria-label="Enter your USSD menu choice"
+                    className="bg-transparent border-none outline-none text-xs font-mono font-bold w-full min-w-0 text-[#0F172A] placeholder:text-[#40543A]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={!inputVal.trim() || ussd.status === 'connecting'}
+                    className="bg-[#0F172A] text-[#8FA882] px-3 py-2 rounded text-[10px] font-bold uppercase min-h-10 disabled:opacity-50"
+                  >
+                    {ussd.status === 'error' ? 'Retry' : 'Send'}
+                  </button>
+                </form>
+              )}
+              {ussd.status === 'connecting' && <p className="mt-2 font-bold">Please wait...</p>}
+              {ussd.status === 'error' && (
+                <p className="mt-2 font-bold">
+                  {pendingSessionPathRef.current ? 'Connection failed. Press Retry or # to resend.' : 'Connection failed. Press END, then dial again.'}
+                </p>
+              )}
+              {ussd.status === 'ended' && <p className="mt-2 font-bold">Session ended. Press END to close.</p>}
             </div>
           ) : callActive ? (
-            <div className="flex flex-col justify-between h-full">
+            <div className="flex flex-col justify-between min-h-[145px]">
               <div>
                 <div className="flex justify-between items-center text-[10px] border-b border-[#68825C] pb-1">
                   <span className="font-bold flex items-center gap-1">
-                    <Volume2 className="w-3 h-3 text-[#0F172A] animate-pulse" />
-                    CONNECTED (IVR)
+                    <Volume2 className="w-3 h-3 text-[#0F172A]" aria-hidden="true" />
+                    {isSpeaking ? 'PLAYING AUDIO' : 'CONNECTED (VOICE)'}
                   </span>
                   <span>{Math.floor(callDuration / 60)}:{(callDuration % 60).toString().padStart(2, '0')}</span>
                 </div>
-                <div className="text-[11px] font-bold mt-2 text-[#0F172A] leading-tight">
-                  {audioPrompt || 'Listening... Press 1-5 on keypad for language'}
-                </div>
-              </div>
-              <div className="text-[10px] text-[#2C4A20] font-bold text-center mt-2 bg-[#7D9970] p-1 rounded">
-                Press [1]Hausa [2]Yoruba [3]Igbo [4]Pidgin
+                <div className="text-[11px] font-bold mt-2 text-[#0F172A] leading-tight">{audioPrompt || 'Voice call connected.'}</div>
               </div>
             </div>
           ) : (
-            <div className="flex flex-col justify-between h-full">
+            <div className="flex flex-col justify-between min-h-[145px]">
               <div className="flex justify-between text-[10px] border-b border-[#68825C] pb-1 font-bold">
                 <span>MTN / GLO NG</span>
                 <span>2G ●●●</span>
               </div>
-              <div className="my-auto text-center">
+              <div className="my-auto text-center py-4">
                 {dialedNumber ? (
                   <div className="text-sm font-bold tracking-wider break-all">{dialedNumber}</div>
                 ) : (
                   <div>
                     <div className="font-extrabold text-sm tracking-wide text-[#0A3D18]">VOTERVOICE NAIJA</div>
-                    <div className="text-[10px] text-[#24421A] mt-1">Dial *384*24# (USSD) or 0800 (Voice)</div>
+                    <div className="text-[10px] text-[#24421A] mt-1">Dial {SERVICE_CODE} to start USSD</div>
                   </div>
                 )}
               </div>
@@ -299,129 +379,106 @@ export default function PhoneSimulator() {
           )}
         </div>
 
-        {/* Action Controls (Call / End / Clear) */}
         <div className="grid grid-cols-3 gap-2 my-3">
           <button
+            type="button"
             onClick={handleCall}
-            className="bg-[#008751] hover:bg-[#0A5A38] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow"
-            title="Dial Number / Start USSD"
+            aria-label="Call or start the dialled service"
+            title="Call / Start service"
+            className="bg-[#008751] hover:bg-[#0A5A38] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12"
           >
-            <Phone className="w-4 h-4" />
+            <Phone className="w-5 h-5" aria-hidden="true" />
           </button>
           <button
+            type="button"
             onClick={handleClear}
-            className="bg-[#334155] hover:bg-[#475569] text-white p-2.5 rounded-lg font-bold text-xs shadow flex items-center justify-center"
+            aria-label="Clear the last entered digit"
+            className="bg-[#334155] hover:bg-[#475569] text-white p-2.5 rounded-lg font-bold text-xs shadow flex items-center justify-center min-h-12"
           >
             CLEAR
           </button>
           <button
+            type="button"
             onClick={handleEndCall}
-            className="bg-[#DC2626] hover:bg-[#B91C1C] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow"
+            aria-label="End call or close USSD session"
             title="End Call / Close Session"
+            className="bg-[#DC2626] hover:bg-[#B91C1C] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12"
           >
-            <PhoneOff className="w-4 h-4" />
+            <PhoneOff className="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
 
-        {/* 12-Key Numeric Keypad */}
         <div className="grid grid-cols-3 gap-2">
           {[
-            { key: '1', sub: '.,' },
-            { key: '2', sub: 'ABC' },
-            { key: '3', sub: 'DEF' },
-            { key: '4', sub: 'GHI' },
-            { key: '5', sub: 'JKL' },
-            { key: '6', sub: 'MNO' },
-            { key: '7', sub: 'PQRS' },
-            { key: '8', sub: 'TUV' },
-            { key: '9', sub: 'WXYZ' },
-            { key: '*', sub: 'USSD' },
-            { key: '0', sub: '+' },
-            { key: '#', sub: 'SEND' },
+            { key: '1', sub: '.,' }, { key: '2', sub: 'ABC' }, { key: '3', sub: 'DEF' },
+            { key: '4', sub: 'GHI' }, { key: '5', sub: 'JKL' }, { key: '6', sub: 'MNO' },
+            { key: '7', sub: 'PQRS' }, { key: '8', sub: 'TUV' }, { key: '9', sub: 'WXYZ' },
+            { key: '*', sub: 'USSD' }, { key: '0', sub: '+' }, { key: '#', sub: 'SEND' },
           ].map(({ key, sub }) => (
             <button
+              type="button"
               key={key}
               onClick={() => handleKeyPress(key)}
-              className="bg-[#334155] hover:bg-[#475569] active:bg-[#64748B] text-white py-2 px-1 rounded-lg text-center shadow transition-all duration-75"
+              aria-label={`Key ${key}`}
+              className="bg-[#334155] hover:bg-[#475569] active:bg-[#64748B] text-white py-2 px-1 rounded-lg text-center shadow transition-colors min-h-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
             >
-              <div className="font-bold text-sm leading-none">{key}</div>
-              <div className="text-[8px] text-gray-300 tracking-tighter mt-0.5">{sub}</div>
+              <span className="block font-bold text-sm leading-none">{key}</span>
+              <span className="block text-[8px] text-gray-300 tracking-tighter mt-1">{sub}</span>
             </button>
           ))}
         </div>
       </div>
 
-      {/* Guide Panel Alongside Phone */}
       <div className="flex-1 max-w-md bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
-        <div className="flex items-center gap-2 mb-3">
+        <div className="flex items-center gap-2 mb-3 flex-wrap">
           <span className="bg-[#DCFCE7] text-[#008751] font-bold text-xs px-2.5 py-1 rounded-full uppercase tracking-wider">
-            Live 2G Simulator
+            Backend-connected USSD
           </span>
-          <span className="bg-[#FEF3C7] text-[#D97706] font-bold text-xs px-2.5 py-1 rounded-full">
-            Zero Internet Needed
+          <span className="bg-[#FEF3C7] text-[#92400E] font-bold text-xs px-2.5 py-1 rounded-full">
+            Live API response
           </span>
         </div>
 
-        <h3 className="text-xl font-extrabold text-[#0F172A] mb-2">
-          Test the Feature-Phone Experience
-        </h3>
+        <h3 className="text-xl font-extrabold text-[#0F172A] mb-2">Test the Feature-Phone Experience</h3>
         <p className="text-xs text-[#475569] mb-4 leading-relaxed">
-          This on-screen emulator replicates what millions of rural citizens in Sokoto, Ebonyi, Ondo, and Bayelsa experience on basic button phones with zero mobile data.
+          The USSD menus are supplied by the VoterVoice backend. Enter a menu choice on the keypad and send it to continue the session.
         </p>
 
-        {/* Quick Dial Action Pills */}
         <div className="space-y-2 mb-4">
           <button
-            onClick={() => {
-              setDialedNumber('*384*24#');
-              setUssd({
-                active: true,
-                sessionStage: 'root',
-                selectedLang: 'English',
-                screenText:
-                  'Welcome to VoterVoice Naija:\nSelect Language:\n1. Hausa\n2. Yoruba\n3. Igbo\n4. Pidgin\n5. English',
-              });
-            }}
-            className="w-full text-left bg-[#F1F5F9] hover:bg-[#E2E8F0] p-2.5 rounded-xl border border-gray-200 flex items-center justify-between transition-colors"
+            type="button"
+            onClick={launchUssd}
+            className="w-full text-left bg-[#F1F5F9] hover:bg-[#E2E8F0] p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-3 transition-colors min-h-14"
           >
-            <div>
-              <div className="text-xs font-bold text-[#0F172A]">Dial *384*24# (USSD Fast-Track)</div>
-              <div className="text-[11px] text-[#64748B]">Simulate text menus on 2G feature phones</div>
-            </div>
-            <span className="text-xs font-bold text-[#008751]">Launch &rarr;</span>
+            <span>
+              <span className="block text-xs font-bold text-[#0F172A]">Dial {SERVICE_CODE}</span>
+              <span className="block text-[11px] text-[#64748B]">Start a real backend USSD session</span>
+            </span>
+            <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Launch →</span>
           </button>
 
           <button
-            onClick={() => {
-              setDialedNumber('0800');
-              setCallActive(true);
-              const welcome =
-                'Welcome to VoterVoice Naija. Press 1 for Hausa, 2 for Yoruba, 3 for Igbo, 4 for Pidgin.';
-              setAudioPrompt(welcome);
-              speakText(welcome);
-            }}
-            className="w-full text-left bg-[#F0FDF4] hover:bg-[#DCFCE7] p-2.5 rounded-xl border border-[#86EFAC] flex items-center justify-between transition-colors"
+            type="button"
+            onClick={launchVoice}
+            className="w-full text-left bg-[#F0FDF4] hover:bg-[#DCFCE7] p-3 rounded-xl border border-[#86EFAC] flex items-center justify-between gap-3 transition-colors min-h-14"
           >
-            <div>
-              <div className="text-xs font-bold text-[#0A5A38]">Call 0800-VOTE-NG (Voice Call / IVR)</div>
-              <div className="text-[11px] text-[#15803D]">Hear speech AI spoken in your native dialect</div>
-            </div>
-            <span className="text-xs font-bold text-[#008751]">Call &rarr;</span>
+            <span>
+              <span className="block text-xs font-bold text-[#0A5A38]">Voice-call preview</span>
+              <span className="block text-[11px] text-[#15803D]">Audio-file integration is a later task</span>
+            </span>
+            <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Call →</span>
           </button>
         </div>
 
-        {/* Electoral Protection Highlights */}
         <div className="bg-[#FAFBF9] border border-gray-200 rounded-xl p-3 text-xs space-y-1.5 text-[#334155]">
           <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-[#008751]" />
-            What this simulator demonstrates:
+            <ShieldCheck className="w-4 h-4 text-[#008751]" aria-hidden="true" />
+            Simulator controls
           </div>
-          <div>• <b>Valid Ballot Folding:</b> Vernacular guidance on the "Inward Vertical Fold" to eliminate ink smudge disqualifications.</div>
-          <div>• <b>BVAS Statutory Defense:</b> Section 47 facial recognition rights when fingerprints fail.</div>
-          <div>• <b>Queue Protection:</b> Section 56 guarantee ensuring voters in queue by 2:30 PM are accredited.</div>
+          <p>Use the on-screen buttons or your keyboard. Press Enter or # to send a menu choice, Backspace to clear, and Escape to end the session.</p>
+          <p className="text-[11px] text-[#64748B]">The browser sends a synthetic phone number for this demo, not a real caller number.</p>
         </div>
       </div>
-    </div>
+    </section>
   );
 }
-
