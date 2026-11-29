@@ -105,23 +105,33 @@ export function classifyModalKeyDown(
   key: string,
   currentIndex: number,
   totalSteps: number,
+  isTabFocused = true,
 ): { action: 'close' | 'prev' | 'next' | 'first' | 'last' | 'none'; nextIndex: number } {
   if (key === 'Escape') {
     return { action: 'close', nextIndex: currentIndex };
   }
+  if (!isTabFocused || totalSteps <= 0) {
+    return { action: 'none', nextIndex: currentIndex };
+  }
   if (key === 'ArrowRight') {
-    return { action: 'next', nextIndex: getNextStepIndex(currentIndex, totalSteps) };
+    return { action: 'next', nextIndex: (currentIndex + 1) % totalSteps };
   }
   if (key === 'ArrowLeft') {
-    return { action: 'prev', nextIndex: getPreviousStepIndex(currentIndex) };
+    return { action: 'prev', nextIndex: (currentIndex - 1 + totalSteps) % totalSteps };
   }
   if (key === 'Home') {
     return { action: 'first', nextIndex: 0 };
   }
   if (key === 'End') {
-    return { action: 'last', nextIndex: Math.max(0, totalSteps - 1) };
+    return { action: 'last', nextIndex: totalSteps - 1 };
   }
   return { action: 'none', nextIndex: currentIndex };
+}
+
+export function filterVisibleFocusableElements<
+  T extends { hasAttribute: (name: string) => boolean; closest: (selector: string) => unknown },
+>(elements: T[]): T[] {
+  return elements.filter((element) => !element.hasAttribute('hidden') && !element.closest('[hidden]'));
 }
 
 export function resolveFocusTrapIndex(
@@ -258,9 +268,11 @@ export default function EC30PWDGuidanceModal({
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+        const focusable = filterVisibleFocusableElements(
+          Array.from(
+            dialogRef.current.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+            ),
           ),
         );
         const currentIndex = document.activeElement instanceof HTMLElement
@@ -274,7 +286,15 @@ export default function EC30PWDGuidanceModal({
         }
       }
 
-      const result = classifyModalKeyDown(event.key, stepIndex, EC30PWD_GUIDANCE_STEPS.length);
+      const isTabFocused =
+        document.activeElement instanceof HTMLElement &&
+        tabRefs.current.includes(document.activeElement as HTMLButtonElement);
+      const result = classifyModalKeyDown(
+        event.key,
+        stepIndex,
+        EC30PWD_GUIDANCE_STEPS.length,
+        isTabFocused,
+      );
       if (result.action === 'close') {
         event.preventDefault();
         onCloseRef.current();
@@ -284,17 +304,9 @@ export default function EC30PWDGuidanceModal({
         result.action === 'first' ||
         result.action === 'last'
       ) {
-        const isTabFocused =
-          document.activeElement instanceof HTMLElement &&
-          tabRefs.current.includes(document.activeElement as HTMLButtonElement);
-        if ((result.action === 'first' || result.action === 'last') && !isTabFocused) {
-          return;
-        }
         event.preventDefault();
         setStepIndex(result.nextIndex);
-        if (isTabFocused) {
-          tabRefs.current[result.nextIndex]?.focus();
-        }
+        tabRefs.current[result.nextIndex]?.focus();
       }
     };
 
@@ -404,9 +416,11 @@ export default function EC30PWDGuidanceModal({
             <div
               key={step.id}
               role="tabpanel"
+              tabIndex={0}
               id={`ec30pwd-panel-${step.id}`}
               aria-labelledby={`ec30pwd-tab-${step.id}`}
               hidden={!isSelected}
+              className="focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2"
             >
               <div
                 className={`rounded-xl border-2 p-4 mb-4 ${
