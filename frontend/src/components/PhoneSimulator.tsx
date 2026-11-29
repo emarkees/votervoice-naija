@@ -15,6 +15,50 @@ const SERVICE_CODE = '*384*24#';
 const SIMULATOR_PHONE_NUMBER = '+2348000000000';
 const REQUEST_TIMEOUT_MS = 15000;
 
+export function isInvalidMenuSelectionResponse(responseText: string): boolean {
+  return (
+    responseText.startsWith('CON Invalid choice.') ||
+    responseText.startsWith('CON Invalid option.')
+  );
+}
+
+export function buildNextSessionPath(
+  currentSessionPath: string,
+  pendingSessionPath: string | null,
+  choice: string,
+): string {
+  return pendingSessionPath ?? (currentSessionPath ? `${currentSessionPath}*${choice}` : choice);
+}
+
+export function resolveUssdSubmissionResult(
+  currentSessionPath: string,
+  attemptedSessionPath: string,
+  responseText: string,
+): { nextSessionPath: string; status: 'active' | 'ended' } {
+  if (responseText.startsWith('END ')) {
+    return { nextSessionPath: attemptedSessionPath, status: 'ended' };
+  }
+  if (isInvalidMenuSelectionResponse(responseText)) {
+    return { nextSessionPath: currentSessionPath, status: 'active' };
+  }
+  return { nextSessionPath: attemptedSessionPath, status: 'active' };
+}
+
+export function classifyResponseInputKey(key: string): 'submit' | 'end' | 'passthrough' {
+  if (key === '#') return 'submit';
+  if (key === 'Escape') return 'end';
+  return 'passthrough';
+}
+
+export function canSubmitUssdChoice(params: {
+  choice: string;
+  sessionId: string | null;
+  canAcceptInput: boolean;
+  isSubmitting: boolean;
+}): boolean {
+  return Boolean(params.choice.trim() && params.sessionId && params.canAcceptInput && !params.isSubmitting);
+}
+
 function getBackendBaseUrl(): string {
   const configuredUrl = process.env.NEXT_PUBLIC_API_URL;
   const fallbackUrl = process.env.NODE_ENV === 'development' ? 'http://localhost:8000' : '';
@@ -89,6 +133,7 @@ export default function PhoneSimulator() {
   const [ussd, setUssd] = useState<UssdState>({ status: 'idle', screenText: '' });
   const sessionIdRef = useRef<string | null>(null);
   const pendingSessionPathRef = useRef<string | null>(null);
+  const isSubmittingRef = useRef(false);
   const responseInputRef = useRef<HTMLInputElement>(null);
 
   const ussdVisible = ussd.status !== 'idle';
@@ -138,6 +183,9 @@ export default function PhoneSimulator() {
         status: responseText.startsWith('END ') ? 'ended' : 'active',
         screenText: responseText,
       });
+      if (!responseText.startsWith('END ')) {
+        window.requestAnimationFrame(() => responseInputRef.current?.focus());
+      }
     } catch (error) {
       setUssd({
         status: 'error',
@@ -149,31 +197,44 @@ export default function PhoneSimulator() {
   const submitUssdChoice = async () => {
     const choice = inputVal.trim();
     const sessionId = sessionIdRef.current;
-    if (!choice || !sessionId || !ussdCanAcceptInput) return;
+    if (
+      !canSubmitUssdChoice({
+        choice,
+        sessionId,
+        canAcceptInput: ussdCanAcceptInput,
+        isSubmitting: isSubmittingRef.current,
+      })
+    ) {
+      return;
+    }
 
     // On retry, reuse the exact unacknowledged path instead of appending the choice twice.
     // Otherwise send the cumulative path expected by the agreed USSD contract.
-    const nextSessionPath = pendingSessionPathRef.current ?? (sessionPath ? `${sessionPath}*${choice}` : choice);
+    const nextSessionPath = buildNextSessionPath(sessionPath, pendingSessionPathRef.current, choice);
     pendingSessionPathRef.current = nextSessionPath;
+    isSubmittingRef.current = true;
     setUssd((previous) => ({ ...previous, status: 'connecting', screenText: 'Sending response...' }));
 
     try {
-      const responseText = await postUssdRequest(sessionId, nextSessionPath);
-      setSessionPath(nextSessionPath);
+      const responseText = await postUssdRequest(sessionId as string, nextSessionPath);
+      const result = resolveUssdSubmissionResult(sessionPath, nextSessionPath, responseText);
+      setSessionPath(result.nextSessionPath);
       pendingSessionPathRef.current = null;
       setInputVal('');
       setUssd({
-        status: responseText.startsWith('END ') ? 'ended' : 'active',
+        status: result.status,
         screenText: responseText,
       });
-      if (!responseText.startsWith('END ')) {
-        responseInputRef.current?.focus();
+      if (result.status !== 'ended') {
+        window.requestAnimationFrame(() => responseInputRef.current?.focus());
       }
     } catch (error) {
       setUssd({
         status: 'error',
         screenText: error instanceof Error ? error.message : 'The USSD request failed. Please try again.',
       });
+    } finally {
+      isSubmittingRef.current = false;
     }
   };
 
@@ -320,6 +381,16 @@ export default function PhoneSimulator() {
                     autoComplete="off"
                     value={inputVal}
                     onChange={(event) => setInputVal(event.target.value)}
+                    onKeyDown={(event) => {
+                      const action = classifyResponseInputKey(event.key);
+                      if (action === 'submit') {
+                        event.preventDefault();
+                        void submitUssdChoice();
+                      } else if (action === 'end') {
+                        event.preventDefault();
+                        handleEndCall();
+                      }
+                    }}
                     disabled={ussd.status === 'error'}
                     placeholder="Enter choice"
                     aria-label="Enter your USSD menu choice"
