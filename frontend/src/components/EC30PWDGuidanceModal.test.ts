@@ -38,16 +38,23 @@ describe('EC30PWDGuidanceModal (PR 9)', () => {
     assert.equal(getPreviousStepIndex(3), 2);
   });
 
-  it('handles Escape, ArrowRight, and ArrowLeft keyboard navigation', () => {
+  it('handles Escape, ArrowRight, ArrowLeft, Home, and End keyboard navigation', () => {
     assert.deepEqual(classifyModalKeyDown('Escape', 2, 5), { action: 'close', nextIndex: 2 });
     assert.deepEqual(classifyModalKeyDown('ArrowRight', 1, 5), { action: 'next', nextIndex: 2 });
     assert.deepEqual(classifyModalKeyDown('ArrowLeft', 1, 5), { action: 'prev', nextIndex: 0 });
+    assert.deepEqual(classifyModalKeyDown('Home', 3, 5), { action: 'first', nextIndex: 0 });
+    assert.deepEqual(classifyModalKeyDown('End', 1, 5), { action: 'last', nextIndex: 4 });
     assert.deepEqual(classifyModalKeyDown('a', 1, 5), { action: 'none', nextIndex: 1 });
   });
 
-  it('wraps Tab and Shift+Tab within the modal focus trap', () => {
+  it('wraps Tab and Shift+Tab within the modal focus trap including currentIndex === -1', () => {
+    // When focus is outside or unindexed (-1): forward Tab -> first (0), Shift+Tab -> last (7)
+    assert.equal(resolveFocusTrapIndex(8, -1, false), 0);
+    assert.equal(resolveFocusTrapIndex(8, -1, true), 7);
+    // First and last element wrapping
     assert.equal(resolveFocusTrapIndex(8, 7, false), 0);
     assert.equal(resolveFocusTrapIndex(8, 0, true), 7);
+    // Middle elements pass through
     assert.equal(resolveFocusTrapIndex(8, 3, false), null);
     assert.equal(resolveFocusTrapIndex(8, 3, true), null);
     assert.equal(resolveFocusTrapIndex(0, 0, false), null);

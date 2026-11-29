@@ -105,7 +105,7 @@ export function classifyModalKeyDown(
   key: string,
   currentIndex: number,
   totalSteps: number,
-): { action: 'close' | 'prev' | 'next' | 'none'; nextIndex: number } {
+): { action: 'close' | 'prev' | 'next' | 'first' | 'last' | 'none'; nextIndex: number } {
   if (key === 'Escape') {
     return { action: 'close', nextIndex: currentIndex };
   }
@@ -114,6 +114,12 @@ export function classifyModalKeyDown(
   }
   if (key === 'ArrowLeft') {
     return { action: 'prev', nextIndex: getPreviousStepIndex(currentIndex) };
+  }
+  if (key === 'Home') {
+    return { action: 'first', nextIndex: 0 };
+  }
+  if (key === 'End') {
+    return { action: 'last', nextIndex: Math.max(0, totalSteps - 1) };
   }
   return { action: 'none', nextIndex: currentIndex };
 }
@@ -124,7 +130,10 @@ export function resolveFocusTrapIndex(
   shiftKey: boolean,
 ): number | null {
   if (focusableCount <= 0) return null;
-  if (shiftKey && currentIndex <= 0) {
+  if (currentIndex < 0) {
+    return shiftKey ? focusableCount - 1 : 0;
+  }
+  if (shiftKey && currentIndex === 0) {
     return focusableCount - 1;
   }
   if (!shiftKey && currentIndex >= focusableCount - 1) {
@@ -269,13 +278,21 @@ export default function EC30PWDGuidanceModal({
       if (result.action === 'close') {
         event.preventDefault();
         onCloseRef.current();
-      } else if (result.action === 'next' || result.action === 'prev') {
+      } else if (
+        result.action === 'next' ||
+        result.action === 'prev' ||
+        result.action === 'first' ||
+        result.action === 'last'
+      ) {
+        const isTabFocused =
+          document.activeElement instanceof HTMLElement &&
+          tabRefs.current.includes(document.activeElement as HTMLButtonElement);
+        if ((result.action === 'first' || result.action === 'last') && !isTabFocused) {
+          return;
+        }
         event.preventDefault();
         setStepIndex(result.nextIndex);
-        if (
-          document.activeElement instanceof HTMLElement &&
-          tabRefs.current.includes(document.activeElement as HTMLButtonElement)
-        ) {
+        if (isTabFocused) {
           tabRefs.current[result.nextIndex]?.focus();
         }
       }
@@ -380,35 +397,42 @@ export default function EC30PWDGuidanceModal({
           })}
         </div>
 
-        {/* Visual Illustration & Instructions */}
-        <div
-          role="tabpanel"
-          id={`ec30pwd-panel-${currentStep.id}`}
-          aria-labelledby={`ec30pwd-tab-${currentStep.id}`}
-        >
-        <div
-          className={`rounded-xl border-2 p-4 mb-4 ${
-            highContrast ? 'bg-[#0F172A] border-[#FAFBF9]' : 'bg-white border-gray-300'
-          }`}
-        >
-          <StepIllustration stepId={currentStep.id} highContrast={highContrast} />
-          <p className="text-center text-xs font-bold mt-2">{currentStep.visualCaption}</p>
-        </div>
+        {/* Visual Illustration & Instructions (all 5 tabpanels rendered for aria-controls) */}
+        {EC30PWD_GUIDANCE_STEPS.map((step, index) => {
+          const isSelected = index === stepIndex;
+          return (
+            <div
+              key={step.id}
+              role="tabpanel"
+              id={`ec30pwd-panel-${step.id}`}
+              aria-labelledby={`ec30pwd-tab-${step.id}`}
+              hidden={!isSelected}
+            >
+              <div
+                className={`rounded-xl border-2 p-4 mb-4 ${
+                  highContrast ? 'bg-[#0F172A] border-[#FAFBF9]' : 'bg-white border-gray-300'
+                }`}
+              >
+                <StepIllustration stepId={step.id} highContrast={highContrast} />
+                <p className="text-center text-xs font-bold mt-2">{step.visualCaption}</p>
+              </div>
 
-        {/* Step Instructions */}
-        <div className="space-y-3">
-          <p className="text-sm font-semibold leading-relaxed">{currentStep.summary}</p>
-          <ul className="space-y-1.5 text-xs sm:text-sm list-disc pl-5">
-            {currentStep.keyPoints.map((point) => (
-              <li key={point}>{point}</li>
-            ))}
-          </ul>
-          <div className="text-xs rounded-xl border border-current/25 p-3 flex items-start gap-2">
-            <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span>{EC30PWD_PWD_CONTEXT}</span>
-          </div>
-        </div>
-        </div>
+              {/* Step Instructions */}
+              <div className="space-y-3">
+                <p className="text-sm font-semibold leading-relaxed">{step.summary}</p>
+                <ul className="space-y-1.5 text-xs sm:text-sm list-disc pl-5">
+                  {step.keyPoints.map((point) => (
+                    <li key={point}>{point}</li>
+                  ))}
+                </ul>
+                <div className="text-xs rounded-xl border border-current/25 p-3 flex items-start gap-2">
+                  <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>{EC30PWD_PWD_CONTEXT}</span>
+                </div>
+              </div>
+            </div>
+          );
+        })}
 
         {/* Source References */}
         <div className="mt-4 pt-3 border-t border-current/20 text-xs space-y-1">

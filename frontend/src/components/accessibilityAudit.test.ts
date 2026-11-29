@@ -89,6 +89,9 @@ describe('Accessibility & High-Contrast Audit (PR 10)', () => {
     assert.ok(modalSource.includes('role="dialog"'));
     assert.ok(modalSource.includes('aria-modal="true"'));
     assert.ok(modalSource.includes('role="tabpanel"'));
+    assert.ok(modalSource.includes('id={`ec30pwd-panel-${step.id}`}'));
+    assert.ok(modalSource.includes('aria-labelledby={`ec30pwd-tab-${step.id}`}'));
+    assert.ok(modalSource.includes('hidden={!isSelected}'));
     assert.ok(modalSource.includes('previousFocusRef'));
     assert.ok(modalSource.includes('}, [isOpen]);'));
     assert.ok(modalSource.includes('onCloseRef'));
