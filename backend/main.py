@@ -9,7 +9,7 @@ import hashlib
 import redis
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
@@ -326,6 +326,196 @@ async def ussd_callback(
         response = response[:157] + "..."
 
     return PlainTextResponse(content=response, status_code=200)
+
+# ---------------------------------------------------------------------------
+# Africa's Talking IVR Voice Service (0800-VOTE-NG)
+# VoiceXML Action Responses Grounded in Electoral Act 2026
+# ---------------------------------------------------------------------------
+VOICE_RESPONSES = {
+    # English (1)
+    ("1", "1"): "Under Electoral Act 2026 Section 60 and INEC guidelines, press your thumbprint cleanly inside the box of your chosen party. Always fold your ballot paper inwardly and vertically before placing it in the ballot box to prevent wet ink from smudging adjacent party boxes. Official results recorded on Form EC8A must be announced aloud and posted visibly on the polling unit wall.",
+    ("1", "2"): "Under INEC Regulations Clause 28, voting commences at 8:30 AM and queues close at 2:30 PM. Any voter who is standing in the queue by 2:30 PM has an inviolable legal right to be accredited and cast their ballot. Polling officials cannot dismiss you if you joined the queue before 2:30 PM.",
+    ("1", "3"): "Under Electoral Act 2026 Section 47 and Section 51, the Bimodal Voter Accreditation System (BVAS) is the sole mandatory method of accreditation. If a BVAS machine malfunctions and cannot be replaced within 24 hours, the election at that polling unit is officially cancelled and rescheduled by INEC.",
+    ("1", "4"): "Under Electoral Act 2026 Section 54, voters with disabilities have priority voting rights. Visually impaired voters may request the Braille ballot guide Form EC30E or bring an assistant of their choice. Hearing-impaired voters can use the INEC written and pictorial instruction poster.",
+
+    # Pidgin (2)
+    ("2", "1"): "Make thumbprint well inside the box of your chosen party and fold am straight up and down. After voting finish, INEC Presiding Officer must count votes for public in front of everybody and paste Form EC8A for wall make everybody see am under Section 60.",
+    ("2", "2"): "Under INEC Guideline 28, voting dey start by 8:30 in the morning and queue dey close by 2:30 afternoon. But if you already dey line before 2:30 PM, you get full legal right to stay there, do accreditation and vote. Nobody fit drive you comot.",
+    ("2", "3"): "Under Electoral Act 2026 Section 47, na only BVAS machine dem go use check your face and finger before you vote. If BVAS spoil and dem no bring another one within 24 hours, dem go cancel the vote and do am again.",
+    ("2", "4"): "Under Electoral Act 2026 Section 54, people with disability get first choice to vote without waiting long. Blind voters fit ask for Braille ballot guide Form EC30E or carry any person wey dem trust come help dem.",
+
+    # Hausa (3)
+    ("3", "1"): "A karkashin Sashe na 60, danna babban yatsanka daidai a cikin akwatin jam'iyyar da ka zaba, kuma ka ninke takardar zabe a tsaye. Dole ne jami'an zabe su like kwafin Fom EC8A a jikin bango don kowa ya gani.",
+    ("3", "2"): "A karkashin Dokar INEC Clause 28, zabe na farawa da karfe 8:30 na safe, kuma ana rufe layi da karfe 2:30 na rana. Sai dai, duk mai zaben da ke kan layi kafin karfe 2:30 na rana yana da cikakken ikon tantancewa da yin zabe.",
+    ("3", "3"): "A karkashin Dokar Zabe ta 2026 Sashe na 47, na'urar BVAS ita ce kadai hanyar tantancewa. Idan BVAS ta samu matsala ba a maye gurbinta ba cikin sa'o'i 24, za a sake zabe.",
+    ("3", "4"): "A karkashin Dokar Zabe ta 2026 Sashe na 54, masu bukata ta musamman suna da fifiko. Makafi za su iya neman takardar Braille Fom EC30E ko su zo da wanda suka aminta da shi.",
+}
+
+# Africa's Talking Toll-Free Voice Callback
+# POST /api/voice
+# Protocol: VoiceXML over HTTP POST (Content-Type: application/xml)
+@app.post("/api/voice")
+async def voice_callback(
+    request: Request,
+    sessionId: Optional[str] = Form(None),
+    callerNumber: Optional[str] = Form(None),
+    isActive: Optional[str] = Form("1"),
+    direction: Optional[str] = Form("Inbound"),
+    dtmfDigits: Optional[str] = Form(None),
+):
+    # Support both Form Data (Africa's Talking Voice API) and JSON (Web Simulator)
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            sessionId = body.get("sessionId", sessionId or "sim-voice-session")
+            callerNumber = body.get("callerNumber", callerNumber or "+2348000000000")
+            isActive = str(body.get("isActive", isActive or "1"))
+            direction = body.get("direction", direction or "Inbound")
+            dtmfDigits = body.get("dtmfDigits", dtmfDigits)
+        except Exception:
+            pass
+
+    sessionId = sessionId or "unknown-voice-session"
+    callerNumber = callerNumber or "+2340000000000"
+    isActive = str(isActive or "1")
+    digits = str(dtmfDigits).strip() if dtmfDigits is not None else ""
+
+    # NDPA 2023 Compliance: Hash caller MSISDN immediately; zero raw phone numbers logged or stored
+    phone_hash = hash_phone(callerNumber)
+    logger.info("Voice Call Session [%s] incoming from caller [%s] isActive=%s digits='%s'", sessionId, phone_hash, isActive, digits)
+
+    # Call hangup notification from carrier
+    if isActive == "0":
+        return Response(content="<Response/>", media_type="application/xml")
+
+    try:
+        # Check compound input (e.g. '1*2' or '12' from web simulator direct dial)
+        if len(digits) > 1 and ("*" in digits or digits[:2].isdigit()):
+            clean_d = digits.replace("*", "")
+            l_choice, a_choice = clean_d[0], clean_d[1]
+            answer = VOICE_RESPONSES.get((l_choice, a_choice))
+            if answer:
+                xml = (
+                    f"<Response>"
+                    f"<Say voice=\"en-US\">{answer}</Say>"
+                    f"<Say voice=\"en-US\">Thank you for calling VoterVoice Naija. Your vote is your power. Goodbye.</Say>"
+                    f"<Hangup/>"
+                    f"</Response>"
+                )
+                return Response(content=xml, media_type="application/xml")
+
+        # Session-aware multi-turn voice interaction
+        session_data = session_manager.get_session(sessionId) or {}
+        lang = session_data.get("voice_lang")
+
+        xml_response = ""
+
+        # Tier 0: Initial call arrival -> Language selection prompt
+        if not digits and not lang:
+            session_manager.save_session(sessionId, {
+                "phone_hash": phone_hash,
+                "voice_step": "language_menu",
+            })
+            xml_response = (
+                "<Response>"
+                "<GetDigits timeout=\"10\" numDigits=\"1\">"
+                "<Say voice=\"en-US\">Welcome to VoterVoice Naija, the official 2026 civic information line. "
+                "For English, press 1. For Nigerian Pidgin, press 2. For Hausa, press 3.</Say>"
+                "</GetDigits>"
+                "<Say voice=\"en-US\">We did not receive any input. Goodbye.</Say>"
+                "<Hangup/>"
+                "</Response>"
+            )
+
+        # Tier 1: Language chosen -> Topic selection menu
+        elif not lang:
+            if digits in ["1", "2", "3"]:
+                session_manager.save_session(sessionId, {
+                    "phone_hash": phone_hash,
+                    "voice_lang": digits,
+                    "voice_step": "topic_menu",
+                })
+                if digits == "1":  # English
+                    xml_response = (
+                        "<Response>"
+                        "<GetDigits timeout=\"10\" numDigits=\"1\">"
+                        "<Say voice=\"en-US\">VoterVoice English Menu. "
+                        "Press 1 for Polling Unit and Ballot Rules. "
+                        "Press 2 for the 2:30 PM Queue Protection Right. "
+                        "Press 3 for the BVAS 24-Hour Replacement Rule. "
+                        "Press 4 for Persons with Disabilities and Assistive Voting Rights.</Say>"
+                        "</GetDigits>"
+                        "<Say voice=\"en-US\">We did not receive any input. Goodbye.</Say>"
+                        "<Hangup/>"
+                        "</Response>"
+                    )
+                elif digits == "2":  # Pidgin
+                    xml_response = (
+                        "<Response>"
+                        "<GetDigits timeout=\"10\" numDigits=\"1\">"
+                        "<Say voice=\"en-US\">VoterVoice Pidgin Menu. "
+                        "Press 1 for Polling Unit and Ballot Rules. "
+                        "Press 2 for 2:30 PM Queue Right. "
+                        "Press 3 for BVAS 24-Hour Machine Rule. "
+                        "Press 4 for People with Disability and Help to Vote.</Say>"
+                        "</GetDigits>"
+                        "<Say voice=\"en-US\">We no receive any input. Bye bye.</Say>"
+                        "<Hangup/>"
+                        "</Response>"
+                    )
+                elif digits == "3":  # Hausa
+                    xml_response = (
+                        "<Response>"
+                        "<GetDigits timeout=\"10\" numDigits=\"1\">"
+                        "<Say voice=\"en-US\">VoterVoice Hausa Menu. "
+                        "Latsa 1 don Dokokin Wurin Zabe. "
+                        "Latsa 2 don Dokar Layi ta 2:30 na rana. "
+                        "Latsa 3 don Dokar BVAS ta Sa'o'i 24. "
+                        "Latsa 4 don Masu Bukata ta Musamman.</Say>"
+                        "</GetDigits>"
+                        "<Say voice=\"en-US\">Ba mu sami amsarku ba. Sai an jima.</Say>"
+                        "<Hangup/>"
+                        "</Response>"
+                    )
+            else:
+                xml_response = (
+                    "<Response>"
+                    "<Say voice=\"en-US\">Invalid selection. Please redial 0800-VOTE-NG.</Say>"
+                    "<Hangup/>"
+                    "</Response>"
+                )
+
+        # Tier 2: Topic chosen -> Deliver verified rule and conclude call
+        else:
+            answer = VOICE_RESPONSES.get((lang, digits))
+            if answer:
+                xml_response = (
+                    f"<Response>"
+                    f"<Say voice=\"en-US\">{answer}</Say>"
+                    f"<Say voice=\"en-US\">Thank you for calling VoterVoice Naija. Your vote is your power. Goodbye.</Say>"
+                    f"<Hangup/>"
+                    f"</Response>"
+                )
+            else:
+                xml_response = (
+                    "<Response>"
+                    "<Say voice=\"en-US\">Invalid option selected. Goodbye.</Say>"
+                    "<Hangup/>"
+                    "</Response>"
+                )
+
+        return Response(content=xml_response, media_type="application/xml")
+
+    except Exception as exc:
+        logger.error("Voice callback processing error: %s", exc)
+        fallback_xml = (
+            "<Response>"
+            "<Say voice=\"en-US\">Service temporarily unavailable. Please redial 0800-VOTE-NG shortly.</Say>"
+            "<Hangup/>"
+            "</Response>"
+        )
+        return Response(content=fallback_xml, media_type="application/xml")
 
 # Multilingual Retrieval Engine Query Endpoint
 # POST /api/query
