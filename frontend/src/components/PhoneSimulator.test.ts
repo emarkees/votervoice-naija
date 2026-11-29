@@ -7,6 +7,8 @@ import {
   classifyResponseInputKey,
   isInvalidMenuSelectionResponse,
   resolveUssdSubmissionResult,
+  shouldApplyUssdResponse,
+  shouldClearSubmittingGuard,
 } from './PhoneSimulator';
 
 describe('PhoneSimulator USSD invalid-input recovery and path management', () => {
@@ -171,5 +173,45 @@ describe('PhoneSimulator physical keyboard submission and input guards', () => {
       }),
       true,
     );
+  });
+
+  it('9. ignores stale in-flight USSD responses after session end or restart', () => {
+    // Active session & latest request -> apply
+    assert.equal(
+      shouldApplyUssdResponse({
+        activeSessionId: 'web-1',
+        requestSessionId: 'web-1',
+        activeRequestId: 2,
+        requestId: 2,
+      }),
+      true,
+    );
+
+    // Session ended (activeSessionId === null) -> ignore stale response
+    assert.equal(
+      shouldApplyUssdResponse({
+        activeSessionId: null,
+        requestSessionId: 'web-1',
+        activeRequestId: 3,
+        requestId: 2,
+      }),
+      false,
+    );
+
+    // Session restarted (activeSessionId === 'web-2') -> ignore old session response
+    assert.equal(
+      shouldApplyUssdResponse({
+        activeSessionId: 'web-2',
+        requestSessionId: 'web-1',
+        activeRequestId: 3,
+        requestId: 2,
+      }),
+      false,
+    );
+  });
+
+  it('10. prevents a stale request finally block from clearing a newer session submission guard', () => {
+    assert.equal(shouldClearSubmittingGuard(3, 2), false);
+    assert.equal(shouldClearSubmittingGuard(3, 3), true);
   });
 });

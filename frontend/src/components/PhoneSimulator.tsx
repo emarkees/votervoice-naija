@@ -59,6 +59,19 @@ export function canSubmitUssdChoice(params: {
   return Boolean(params.choice.trim() && params.sessionId && params.canAcceptInput && !params.isSubmitting);
 }
 
+export function shouldApplyUssdResponse(params: {
+  activeSessionId: string | null;
+  requestSessionId: string;
+  activeRequestId: number;
+  requestId: number;
+}): boolean {
+  return params.activeSessionId === params.requestSessionId && params.activeRequestId === params.requestId;
+}
+
+export function shouldClearSubmittingGuard(activeRequestId: number, requestId: number): boolean {
+  return activeRequestId === requestId;
+}
+
 function getBackendBaseUrl(): string {
   const configuredUrl = process.env.NEXT_PUBLIC_API_URL;
   const fallbackUrl = process.env.NODE_ENV === 'development' ? 'http://localhost:8000' : '';
@@ -134,6 +147,7 @@ export default function PhoneSimulator() {
   const sessionIdRef = useRef<string | null>(null);
   const pendingSessionPathRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
+  const requestCounterRef = useRef(0);
   const responseInputRef = useRef<HTMLInputElement>(null);
 
   const ussdVisible = ussd.status !== 'idle';
@@ -171,14 +185,28 @@ export default function PhoneSimulator() {
 
   const startUssdSession = async () => {
     const sessionId = createSessionId();
+    const requestId = ++requestCounterRef.current;
     sessionIdRef.current = sessionId;
     pendingSessionPathRef.current = null;
+    isSubmittingRef.current = false;
+    setCallActive(false);
+    setAudioPrompt('');
     setSessionPath('');
     setInputVal('');
     setUssd({ status: 'connecting', screenText: 'Connecting to VoterVoice Naija...' });
 
     try {
       const responseText = await postUssdRequest(sessionId, '');
+      if (
+        !shouldApplyUssdResponse({
+          activeSessionId: sessionIdRef.current,
+          requestSessionId: sessionId,
+          activeRequestId: requestCounterRef.current,
+          requestId,
+        })
+      ) {
+        return;
+      }
       setUssd({
         status: responseText.startsWith('END ') ? 'ended' : 'active',
         screenText: responseText,
@@ -187,6 +215,16 @@ export default function PhoneSimulator() {
         window.requestAnimationFrame(() => responseInputRef.current?.focus());
       }
     } catch (error) {
+      if (
+        !shouldApplyUssdResponse({
+          activeSessionId: sessionIdRef.current,
+          requestSessionId: sessionId,
+          activeRequestId: requestCounterRef.current,
+          requestId,
+        })
+      ) {
+        return;
+      }
       setUssd({
         status: 'error',
         screenText: error instanceof Error ? error.message : 'The USSD request failed. Please try again.',
@@ -211,12 +249,23 @@ export default function PhoneSimulator() {
     // On retry, reuse the exact unacknowledged path instead of appending the choice twice.
     // Otherwise send the cumulative path expected by the agreed USSD contract.
     const nextSessionPath = buildNextSessionPath(sessionPath, pendingSessionPathRef.current, choice);
+    const requestId = ++requestCounterRef.current;
     pendingSessionPathRef.current = nextSessionPath;
     isSubmittingRef.current = true;
     setUssd((previous) => ({ ...previous, status: 'connecting', screenText: 'Sending response...' }));
 
     try {
       const responseText = await postUssdRequest(sessionId as string, nextSessionPath);
+      if (
+        !shouldApplyUssdResponse({
+          activeSessionId: sessionIdRef.current,
+          requestSessionId: sessionId as string,
+          activeRequestId: requestCounterRef.current,
+          requestId,
+        })
+      ) {
+        return;
+      }
       const result = resolveUssdSubmissionResult(sessionPath, nextSessionPath, responseText);
       setSessionPath(result.nextSessionPath);
       pendingSessionPathRef.current = null;
@@ -229,12 +278,24 @@ export default function PhoneSimulator() {
         window.requestAnimationFrame(() => responseInputRef.current?.focus());
       }
     } catch (error) {
+      if (
+        !shouldApplyUssdResponse({
+          activeSessionId: sessionIdRef.current,
+          requestSessionId: sessionId as string,
+          activeRequestId: requestCounterRef.current,
+          requestId,
+        })
+      ) {
+        return;
+      }
       setUssd({
         status: 'error',
         screenText: error instanceof Error ? error.message : 'The USSD request failed. Please try again.',
       });
     } finally {
-      isSubmittingRef.current = false;
+      if (shouldClearSubmittingGuard(requestCounterRef.current, requestId)) {
+        isSubmittingRef.current = false;
+      }
     }
   };
 
@@ -267,11 +328,13 @@ export default function PhoneSimulator() {
       setInputVal((previous) => previous.slice(0, -1));
       return;
     }
-    if (ussd.status === 'connecting') return;
+    if (ussd.status === 'connecting' || ussd.status === 'ended') return;
     setDialedNumber((previous) => previous.slice(0, -1));
   };
 
   const handleEndCall = () => {
+    requestCounterRef.current += 1;
+    isSubmittingRef.current = false;
     setCallActive(false);
     setUssd({ status: 'idle', screenText: '' });
     setSessionPath('');
