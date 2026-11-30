@@ -29,8 +29,8 @@ services:
       - ./backend/.env
     environment:
       - REDIS_URL=redis://redis:6379/0
-      - AT_USERNAME=${AT_USERNAME:?AT_USERNAME is required}
-      - AT_API_KEY=${AT_API_KEY:?AT_API_KEY is required}
+      - AT_USERNAME=${AT_USERNAME:-sandbox}
+      - AT_API_KEY=${AT_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
     depends_on:
       redis:
