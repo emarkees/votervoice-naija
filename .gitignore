@@ -2,7 +2,10 @@
 .env
 .env.local
 .env.*.local
+.env.*
 *.env
+!.env.example
+!**/.env.example
 
 # Python & Virtual Environments
 __pycache__/
@@ -16,7 +19,7 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
+/lib/
 lib64/
 parts/
 sdist/
@@ -32,7 +35,7 @@ env/
 ENV/
 .venv/
 
-# Node.js & Next.js
+# Node.js, Next.js & Vercel
 node_modules/
 .next/
 out/
@@ -40,6 +43,12 @@ build/
 .npm
 *.tsbuildinfo
 next-env.d.ts
+.vercel/
+
+# Test Caches & Coverage
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Logs & Databases
 *.log
@@ -51,11 +60,10 @@ yarn-error.log*
 chroma_db/
 redis_data/
 
-# OS Specific
+# OS Specific & IDEs
 .DS_Store
 Thumbs.db
 *.swp
 *.swo
 .vscode/
 .idea/
-
