@@ -31,7 +31,10 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - AT_USERNAME=${AT_USERNAME:-sandbox}
       - AT_API_KEY=${AT_API_KEY:-}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+      - SIMILARITY_THRESHOLD=${SIMILARITY_THRESHOLD:-0.65}
+      - HF_HUB_OFFLINE=${HF_HUB_OFFLINE:-1}
+      - TRANSFORMERS_OFFLINE=${TRANSFORMERS_OFFLINE:-1}
     depends_on:
       redis:
         condition: service_healthy

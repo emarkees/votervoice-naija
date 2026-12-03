@@ -60,6 +60,18 @@ yarn-error.log*
 chroma_db/
 redis_data/
 
+# Local AI Models, Weights, Caches & Prebuilt Embedding Indexes
+.cache/
+models_cache/
+embeddings/
+*.bin
+*.safetensors
+*.onnx
+*.npy
+*.npz
+*.pt
+*.pth
+
 # OS Specific & IDEs
 .DS_Store
 Thumbs.db
