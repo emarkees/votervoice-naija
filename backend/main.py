@@ -1,5 +1,6 @@
 import os
 import re
+import csv
 import math
 import time
 import uuid
@@ -8,6 +9,7 @@ import hashlib
 import hmac
 import redis
 from collections import Counter
+from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
 from fastapi import FastAPI, Form, Request, HTTPException
 from fastapi.responses import PlainTextResponse
@@ -198,7 +200,8 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # In-Memory Verified 2026 Knowledge Base (Statutory & INEC Ground Truth)
 # ---------------------------------------------------------------------------
-SIMILARITY_THRESHOLD = 0.65
+SCORER_NAME = "sparse_token_char4_cosine"
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.65"))
 EXPLICIT_FALLBACK_EN = (
     "I do not have verified official INEC information regarding this query. "
     "Please consult your Polling Unit Presiding Officer."
@@ -341,6 +344,8 @@ def read_root():
         "project": "VoterVoice Naija API",
         "status": "operational",
         "legal_base": "Electoral Act 2026 & INEC Regulations",
+        "scorer": SCORER_NAME,
+        "similarity_threshold": SIMILARITY_THRESHOLD,
         "supported_channels": ["USSD (*384*24#)", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "languages": ["en", "pcm", "ha", "yo", "ig"],
     }
@@ -669,12 +674,45 @@ def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float
     return min(1.0, dot / (norm_a * norm_b))
 
 
+_CORPUS_CSV_PATH = Path(__file__).resolve().parent / "data" / "voter_info_faq_multilingual.csv"
+_FAQ_INTENT_MAP: Dict[str, str] = {
+    "FAQ-006": "queue_cutoff_230pm",
+    "FAQ-018": "queue_cutoff_230pm",
+    "FAQ-009": "pwd_assistive_rights",
+    "FAQ-010": "pwd_assistive_rights",
+    "FAQ-011": "open_count_ec8a",
+}
+
+
+def load_csv_corpus_utterances(csv_path: Path = _CORPUS_CSV_PATH) -> Dict[str, List[str]]:
+    """Load multilingual utterances from the curated CSV corpus mapped to verified intents."""
+    loaded: Dict[str, List[str]] = {}
+    if not csv_path.exists():
+        return loaded
+    with csv_path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            intent_id = _FAQ_INTENT_MAP.get(row.get("faq_id", "").strip())
+            if not intent_id:
+                continue
+            bucket = loaded.setdefault(intent_id, [])
+            for col in ("en", "pcm_draft", "ha"):
+                phrase = (row.get(col) or "").strip()
+                if phrase:
+                    bucket.append(phrase)
+    return loaded
+
+
 def _build_intent_vectors(intents: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, float]]]:
-    """Precompute reference feature vectors for every verified intent."""
+    """Precompute reference feature vectors from VERIFIED_INTENTS and the CSV corpus."""
+    csv_utterances = load_csv_corpus_utterances()
     index: Dict[str, List[Dict[str, float]]] = {}
     for item in intents:
         intent_id = item["intent_id"]
-        refs = [item.get("title", ""), *_INTENT_UTTERANCES.get(intent_id, [])]
+        refs = [
+            item.get("title", ""),
+            *csv_utterances.get(intent_id, []),
+            *_INTENT_UTTERANCES.get(intent_id, []),
+        ]
         vecs = [_vectorize_text(ref) for ref in refs if ref]
         index[intent_id] = [v for v in vecs if v]
     return index
@@ -700,15 +738,16 @@ def score_intent(query: str, intent: Dict[str, Any]) -> float:
 
 def retrieve_verified_intents(
     query: str,
-    threshold: float = SIMILARITY_THRESHOLD,
+    threshold: Optional[float] = None,
 ) -> Tuple[List[Tuple[float, Dict[str, Any]]], float]:
     """Score all verified intents and enforce the hard similarity threshold."""
+    active_threshold = SIMILARITY_THRESHOLD if threshold is None else threshold
     scored = [(score_intent(query, item), item) for item in VERIFIED_INTENTS]
     scored.sort(key=lambda x: x[0], reverse=True)
     top_score = scored[0][0] if scored else 0.0
-    if top_score < threshold:
+    if top_score < active_threshold:
         return [], top_score
-    matched = [(score, item) for score, item in scored if score >= threshold]
+    matched = [(score, item) for score, item in scored if score >= active_threshold]
     return matched, top_score
 
 
@@ -728,7 +767,7 @@ def query_knowledge_base(payload: QueryRequest):
     lang = payload.language if payload.language in ["en", "pcm", "ha"] else "en"
     top_k = max(1, payload.top_k or 3)
 
-    matched, top_score = retrieve_verified_intents(payload.query, threshold=SIMILARITY_THRESHOLD)
+    matched, top_score = retrieve_verified_intents(payload.query)
 
     results = []
     if matched:
@@ -774,5 +813,7 @@ def get_intents():
     return {
         "count": len(VERIFIED_INTENTS),
         "legal_corpus": "Electoral Act 2026 & INEC Regulations",
+        "scorer": SCORER_NAME,
+        "similarity_threshold": SIMILARITY_THRESHOLD,
         "intents": VERIFIED_INTENTS,
     }

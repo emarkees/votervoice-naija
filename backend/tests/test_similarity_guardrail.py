@@ -8,13 +8,16 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
+from backend import main
 from backend.main import (
     EXPLICIT_FALLBACK_EN,
+    SCORER_NAME,
     SIMILARITY_THRESHOLD,
     VERIFIED_INTENTS,
     app,
     cosine_similarity,
     format_cited_answer,
+    load_csv_corpus_utterances,
     retrieve_verified_intents,
 )
 
@@ -151,3 +154,29 @@ def test_retrieve_verified_intents_excludes_below_threshold():
     matched, top_score = retrieve_verified_intents("What happens if BVAS fails?")
     assert top_score >= SIMILARITY_THRESHOLD
     assert all(score >= SIMILARITY_THRESHOLD for score, _ in matched)
+
+
+def test_scorer_metadata_reported_on_api_endpoints():
+    """Root and /api/intents endpoints must accurately disclose the active sparse scorer."""
+    root_data = client.get("/").json()
+    intents_data = client.get("/api/intents").json()
+    assert root_data["scorer"] == SCORER_NAME == "sparse_token_char4_cosine"
+    assert intents_data["scorer"] == SCORER_NAME
+    assert intents_data["similarity_threshold"] == SIMILARITY_THRESHOLD
+
+
+def test_csv_corpus_utterances_loaded_from_single_source():
+    """Curated CSV utterances must load for mapped intents without hardcoding duplicates."""
+    loaded = load_csv_corpus_utterances()
+    assert "queue_cutoff_230pm" in loaded and len(loaded["queue_cutoff_230pm"]) >= 3
+    assert "pwd_assistive_rights" in loaded and len(loaded["pwd_assistive_rights"]) >= 3
+    assert "open_count_ec8a" in loaded and len(loaded["open_count_ec8a"]) >= 3
+
+
+def test_similarity_threshold_is_configurable():
+    """SIMILARITY_THRESHOLD config must control retrieval cutoff dynamically."""
+    with patch.object(main, "SIMILARITY_THRESHOLD", 0.99):
+        with patch("backend.main.score_intent", return_value=0.80):
+            res = client.post("/api/query", json={"query": "bvas threshold test", "language": "en"})
+    assert res.status_code == 200
+    assert res.json()["results"][0]["fallback"] is True
