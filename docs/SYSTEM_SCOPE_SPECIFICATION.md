@@ -102,10 +102,17 @@ Every single feature, endpoint, and prompt in VoterVoice Naija maps directly to 
 ```
 
 ### Data Contracts
-1. **USSD Webhook (`POST /api/ussd`):**
+1. **USSD Production Webhook (`POST /api/ussd` & `POST /api/ussd/{webhook_token}`):**
    - **Request Form Data:** `sessionId`, `serviceCode`, `phoneNumber`, `text`
-   - **Response Format:** Plain text starting with `CON ` (continue session) or `END ` (terminate session), length <= 160 characters.
-2. **Intent Query API (`POST /api/query`):**
+   - **Auth:** When `WEBHOOK_SECRET` is configured, requests must supply either the `X-Webhook-Secret` header or the secret callback path (`/api/ussd/<WEBHOOK_SECRET>` for Africa's Talking dashboard URL field).
+   - **Rate Limit:** Keyed per `sessionId` (30 requests/minute) so shared carrier egress IPs do not throttle concurrent callers.
+   - **Response Format:** Plain text (`GSM-7` only) starting with `CON ` (continue session) or `END ` (terminate session), length <= 160 septets.
+2. **Web Simulator USSD Endpoint (`POST /api/simulator/ussd`):**
+   - **Consumers:** Browser-based 2G Nokia Web Simulator (`frontend/src/components/PhoneSimulator.tsx`), which cannot hold server-side webhook secrets.
+   - **Request Form Data or JSON:** `sessionId`, `serviceCode`, `phoneNumber`, `text`
+   - **Auth & Rate Limit:** Public endpoint (no webhook secret required); protected via proxy-aware (`X-Forwarded-For`) per-session limit (30 req/min per `client_ip:sessionId`) plus a shared-IP burst limit (300 req/min per `client_ip`) so judges on shared Wi-Fi do not throttle each other.
+   - **Response Format:** Plain text (`GSM-7` only) starting with `CON ` or `END `, length <= 160 septets.
+3. **Intent Query API (`POST /api/query`):**
    - **Request JSON:** `{"query": "wetin be BVAS", "language": "pcm"}`
    - **Response JSON:** `{"intent_id": "bvas_failure", "confidence": 0.88, "answer": "...", "citation": "Electoral Act 2026, Section 47", "audio_url": "/audio/pcm/bvas.mp3"}`
 
