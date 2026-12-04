@@ -1,14 +1,11 @@
-version: '3.8'
-
 services:
   # Ephemeral in-memory session store for telephony IVR/USSD multi-turn calls
   # NDPA 2023 Compliance: Zero disk persistence (snapshots off, appendonly disabled)
+  # Network Isolation: Exposed strictly on internal compose network (no host port publishing)
   redis:
     image: redis:7-alpine
     container_name: votervoice-redis
     command: ["redis-server", "--save", "", "--appendonly", "no"]
-    ports:
-      - "127.0.0.1:6379:6379"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -26,7 +23,8 @@ services:
     ports:
       - "8000:8000"
     env_file:
-      - ./backend/.env
+      - path: ./backend/.env
+        required: false
     environment:
       - REDIS_URL=redis://redis:6379/0
       - AT_USERNAME=${AT_USERNAME:-sandbox}
@@ -45,7 +43,7 @@ services:
       retries: 3
       start_period: 5s
 
-  # Next.js Frontend & 2G Feature-Phone Simulator
+  # Next.js Frontend & 2G Feature-Phone Simulator (requires frontend/Dockerfile)
   frontend:
     build:
       context: ./frontend

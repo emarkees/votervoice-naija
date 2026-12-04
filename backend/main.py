@@ -380,17 +380,14 @@ TOPIC_MENUS = {
     ),
 }
 
-def _resolve_from_cumulative_path(parts: List[str], existing_lang: Optional[str]) -> Dict[str, Optional[str]]:
+def _resolve_from_cumulative_path(parts: List[str], existing_lang: Optional[str] = None) -> Dict[str, Optional[str]]:
     """
-    Resolve active language and latest action from Redis session state or, if the Redis
-    TTL (60s) has expired mid-call, deterministically replay Africa's Talking's cumulative
-    `text` path so callers never lose progress on expired sessions.
+    Resolve active language and latest action from Africa's Talking's cumulative
+    `text` path (e.g. '1', '1*2', '9*1*8*2'), leveraging Redis session state for
+    active step tracking while remaining deterministic across replays or expired TTLs.
     """
-    if existing_lang in ("1", "2", "3") and len(parts) == 1:
-        return {"lang": existing_lang, "just_selected_lang": "0", "action": parts[0]}
-
     lang_idx: Optional[int] = None
-    resolved_lang = existing_lang if existing_lang in ("1", "2", "3") else None
+    resolved_lang: Optional[str] = None
     for idx, tok in enumerate(parts):
         if tok in ("1", "2", "3"):
             lang_idx = idx
@@ -398,6 +395,9 @@ def _resolve_from_cumulative_path(parts: List[str], existing_lang: Optional[str]
             break
 
     if not resolved_lang:
+        # Fallback if non-cumulative single-token client sends topic after Redis stored lang
+        if existing_lang in ("1", "2", "3") and len(parts) == 1 and parts[0] in ("4",):
+            return {"lang": existing_lang, "just_selected_lang": "0", "action": parts[0]}
         return {"lang": None, "just_selected_lang": "0", "action": None}
 
     if lang_idx is not None and lang_idx == len(parts) - 1:
