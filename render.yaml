@@ -1,0 +1,42 @@
+services:
+  # Ephemeral Render Key Value (Redis-compatible, internal network only)
+  - type: keyvalue
+    name: votervoice-redis
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: allkeys-lru
+
+  # FastAPI Civic AI & Telephony Backend Service (Python 3.11 Docker)
+  - type: web
+    name: votervoice-backend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: votervoice-redis
+          property: connectionString
+      - key: REDIS_SESSION_TTL
+        value: "60"
+      - key: AT_USERNAME
+        value: sandbox
+      - key: AT_API_KEY
+        sync: false
+      - key: AT_USSD_CODE
+        value: "*384*24#"
+      - key: WEBHOOK_SECRET
+        sync: false
+      - key: PHONE_HASH_SALT
+        generateValue: true
+      - key: PROXY_IP_HEADER
+        value: True-Client-IP
+      - key: TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: CORS_ORIGINS
+        value: https://votervoice-naija.vercel.app,http://localhost:3000,http://127.0.0.1:3000
