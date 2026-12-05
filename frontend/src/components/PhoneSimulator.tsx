@@ -2,6 +2,12 @@
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { Phone, PhoneOff, Volume2, ShieldCheck } from 'lucide-react';
+import {
+  createVoicePlaybackController,
+  resolveVoicePrompt,
+  type VoicePlaybackController,
+  type VoicePlaybackState,
+} from './voiceAudioEngine';
 
 type UssdStatus = 'idle' | 'connecting' | 'active' | 'ended' | 'error';
 
@@ -139,8 +145,12 @@ export default function PhoneSimulator() {
   const [dialedNumber, setDialedNumber] = useState('');
   const [callActive, setCallActive] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
-  const [audioPrompt, setAudioPrompt] = useState('');
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>({
+    status: 'idle',
+    source: 'none',
+    promptText: '',
+    errorMessage: null,
+  });
   const [inputVal, setInputVal] = useState('');
   const [sessionPath, setSessionPath] = useState('');
   const [ussd, setUssd] = useState<UssdState>({ status: 'idle', screenText: '' });
@@ -148,6 +158,7 @@ export default function PhoneSimulator() {
   const pendingSessionPathRef = useRef<string | null>(null);
   const isSubmittingRef = useRef(false);
   const requestCounterRef = useRef(0);
+  const voiceControllerRef = useRef<VoicePlaybackController | null>(null);
   const responseInputRef = useRef<HTMLInputElement>(null);
 
   const ussdVisible = ussd.status !== 'idle';
@@ -167,21 +178,25 @@ export default function PhoneSimulator() {
     return () => window.clearInterval(timer);
   }, [callActive]);
 
-  const speakText = (text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      setAudioPrompt('Speech playback is not available in this browser.');
-      return;
+  const getVoiceController = (): VoicePlaybackController => {
+    if (!voiceControllerRef.current) {
+      voiceControllerRef.current = createVoicePlaybackController({
+        createAudio:
+          typeof window !== 'undefined' && typeof Audio !== 'undefined' ? (src) => new Audio(src) : undefined,
+        getSpeechSynthesis: () =>
+          typeof window !== 'undefined' && 'speechSynthesis' in window ? window.speechSynthesis : null,
+        createUtterance: (text) => new SpeechSynthesisUtterance(text),
+        onStateChange: setVoiceState,
+      });
     }
-
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 0.95;
-    utterance.pitch = 1;
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => setIsSpeaking(false);
-    utterance.onerror = () => setIsSpeaking(false);
-    window.speechSynthesis.speak(utterance);
+    return voiceControllerRef.current;
   };
+
+  useEffect(() => {
+    return () => {
+      voiceControllerRef.current?.stop();
+    };
+  }, []);
 
   const startUssdSession = async () => {
     const sessionId = createSessionId();
@@ -189,8 +204,8 @@ export default function PhoneSimulator() {
     sessionIdRef.current = sessionId;
     pendingSessionPathRef.current = null;
     isSubmittingRef.current = false;
+    voiceControllerRef.current?.stop();
     setCallActive(false);
-    setAudioPrompt('');
     setSessionPath('');
     setInputVal('');
     setUssd({ status: 'connecting', screenText: 'Connecting to VoterVoice Naija...' });
@@ -314,7 +329,7 @@ export default function PhoneSimulator() {
     }
 
     if (callActive) {
-      setAudioPrompt(`Key ${key} received. Approved voice prompts will be connected in the audio integration task.`);
+      getVoiceController().play(resolveVoicePrompt(key));
       return;
     }
 
@@ -340,13 +355,9 @@ export default function PhoneSimulator() {
     setSessionPath('');
     setInputVal('');
     setDialedNumber('');
-    setAudioPrompt('');
     sessionIdRef.current = null;
     pendingSessionPathRef.current = null;
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsSpeaking(false);
+    voiceControllerRef.current?.stop();
   };
 
   const handleCall = () => {
@@ -359,9 +370,7 @@ export default function PhoneSimulator() {
 
     if (trimmed === '0800' || trimmed.startsWith('0800') || trimmed === '123') {
       setCallActive(true);
-      const welcome = 'Welcome to VoterVoice Naija. Voice prompts will be connected using the approved audio files.';
-      setAudioPrompt(welcome);
-      speakText(welcome);
+      getVoiceController().play(resolveVoicePrompt('welcome'));
       return;
     }
 
@@ -377,9 +386,7 @@ export default function PhoneSimulator() {
   const launchVoice = () => {
     setDialedNumber('0800');
     setCallActive(true);
-    const welcome = 'Welcome to VoterVoice Naija. Voice prompts will be connected using the approved audio files.';
-    setAudioPrompt(welcome);
-    speakText(welcome);
+    getVoiceController().play(resolveVoicePrompt('welcome'));
   };
 
   const handleUssdFormSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -482,11 +489,21 @@ export default function PhoneSimulator() {
                 <div className="flex justify-between items-center text-[10px] border-b border-[#68825C] pb-1">
                   <span className="font-bold flex items-center gap-1">
                     <Volume2 className="w-3 h-3 text-[#0F172A]" aria-hidden="true" />
-                    {isSpeaking ? 'PLAYING AUDIO' : 'CONNECTED (VOICE)'}
+                    {voiceState.status === 'loading'
+                      ? 'LOADING AUDIO...'
+                      : voiceState.status === 'playing'
+                        ? voiceState.source === 'native-audio'
+                          ? 'PLAYING NATIVE AUDIO'
+                          : 'SPEECH FALLBACK'
+                        : voiceState.status === 'error'
+                          ? 'AUDIO UNAVAILABLE'
+                          : 'CONNECTED (0800)'}
                   </span>
                   <span>{Math.floor(callDuration / 60)}:{(callDuration % 60).toString().padStart(2, '0')}</span>
                 </div>
-                <div className="text-[11px] font-bold mt-2 text-[#0F172A] leading-tight">{audioPrompt || 'Voice call connected.'}</div>
+                <div className="text-[11px] font-bold mt-2 text-[#0F172A] leading-tight">
+                  {voiceState.errorMessage ?? (voiceState.promptText || 'Voice call connected.')}
+                </div>
               </div>
             </div>
           ) : (
@@ -597,8 +614,8 @@ export default function PhoneSimulator() {
             className="w-full text-left bg-[#F0FDF4] hover:bg-[#DCFCE7] p-3 rounded-xl border border-[#86EFAC] flex items-center justify-between gap-3 transition-colors min-h-14"
           >
             <span>
-              <span className="block text-xs font-bold text-[#0A5A38]">Voice-call preview</span>
-              <span className="block text-[11px] text-[#15803D]">Audio-file integration is a later task</span>
+              <span className="block text-xs font-bold text-[#0A5A38]">Dial 0800 Toll-Free Audio</span>
+              <span className="block text-[11px] text-[#15803D]">Plays /audio/ prompts with Web Speech fallback</span>
             </span>
             <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Call →</span>
           </button>
