@@ -11,6 +11,8 @@ import redis
 from collections import Counter
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple
+from contextlib import asynccontextmanager
+from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
 from fastapi.responses import PlainTextResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -20,7 +22,29 @@ from pydantic import BaseModel
 # NDPA 2023 PRIVACY, KEYED HASHING & LOGGING ARCHITECTURE
 # ==============================================================================
 PHONE_REGEX = re.compile(r"(\+?234\d{10}|0[789][01]\d{8})")
+URL_SAFE_SECRET_REGEX = re.compile(r"^[A-Za-z0-9_-]+$")
 PHONE_HASH_SALT = os.getenv("PHONE_HASH_SALT", "").strip()
+WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
+AT_USSD_CODE = os.getenv("AT_USSD_CODE", "*384*24#").strip() or "*384*24#"
+PROXY_IP_HEADER = os.getenv("PROXY_IP_HEADER", "").strip()
+TRUSTED_PROXY_HOPS = max(0, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
+
+# GSM 03.38 (GSM-7) Default Alphabet & Extension Table
+GSM7_BASIC = frozenset(
+    "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ\x1bÆæßÉ "
+    "!\"#¤%&'()*+,-./0123456789:;<=>?¡"
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿"
+    "abcdefghijklmnopqrstuvwxyzäöñüà"
+)
+GSM7_EXT = frozenset("^{}\\[~]|€\f")
+
+def is_gsm7(text: str) -> bool:
+    """Verify every character in text belongs to the GSM 03.38 7-bit alphabet."""
+    return all((ch in GSM7_BASIC or ch in GSM7_EXT) for ch in text)
+
+def gsm7_length(text: str) -> int:
+    """Return encoded septet length (extension-table chars consume 2 septets)."""
+    return sum(2 if ch in GSM7_EXT else 1 for ch in text)
 
 def hash_phone(phone: Optional[str]) -> str:
     """
@@ -38,66 +62,113 @@ def hash_phone(phone: Optional[str]) -> str:
 
 class NDPA2023LogFilter(logging.Filter):
     """
-    Interception filter guaranteeing zero plaintext phone numbers appear in
-    terminal stdout, error streams, or persistent log files.
+    Interception filter guaranteeing zero plaintext phone numbers or webhook secrets
+    appear in terminal stdout, uvicorn access logs, or persistent log files.
     """
+    def _scrub(self, value: str) -> str:
+        scrubbed = PHONE_REGEX.sub("[REDACTED_PHONE]", value)
+        if WEBHOOK_SECRET:
+            scrubbed = scrubbed.replace(WEBHOOK_SECRET, "[REDACTED_SECRET]")
+        return scrubbed
+
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.msg, str):
-            record.msg = PHONE_REGEX.sub("[REDACTED_PHONE]", record.msg)
+            record.msg = self._scrub(record.msg)
         if record.args:
             cleaned_args = []
             for arg in record.args:
                 if isinstance(arg, str):
-                    cleaned_args.append(PHONE_REGEX.sub("[REDACTED_PHONE]", arg))
+                    cleaned_args.append(self._scrub(arg))
                 else:
                     cleaned_args.append(arg)
             record.args = tuple(cleaned_args)
         return True
 
+_ndpa_secret_filter = NDPA2023LogFilter()
+
 logger = logging.getLogger("votervoice.telephony")
 logger.setLevel(logging.INFO)
 _handler = logging.StreamHandler()
 _handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] [VoterVoice-Telephony] %(message)s"))
-_handler.addFilter(NDPA2023LogFilter())
+_handler.addFilter(_ndpa_secret_filter)
 if not logger.handlers:
     logger.addHandler(_handler)
+
+def attach_log_redaction_filters() -> None:
+    """Ensure uvicorn access/error loggers redact phone numbers and path secrets."""
+    for log_name in ("uvicorn.access", "uvicorn.error", "uvicorn"):
+        uv_logger = logging.getLogger(log_name)
+        if _ndpa_secret_filter not in uv_logger.filters:
+            uv_logger.addFilter(_ndpa_secret_filter)
+
+attach_log_redaction_filters()
 
 # ==============================================================================
 # REDIS SESSION CACHING (60s TTL WITH IN-MEMORY RESILIENT FALLBACK)
 # ==============================================================================
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 SESSION_TTL_SECONDS = int(os.getenv("REDIS_SESSION_TTL", "60"))
-WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 
-def verify_webhook_token(request: Request) -> bool:
+def verify_webhook_token(request: Request, path_token: Optional[str] = None) -> bool:
     """
     Validates incoming webhook request using constant-time comparison against WEBHOOK_SECRET.
-    Only accepts X-Webhook-Secret header to prevent query parameter credential leaks in server logs.
+    - When path_token is provided (/api/ussd/{webhook_token}), WEBHOOK_SECRET MUST be set
+      and path_token must match WEBHOOK_SECRET (never fail-open when WEBHOOK_SECRET is unset).
+    - When path_token is None (/api/ussd), requires X-Webhook-Secret header if WEBHOOK_SECRET is set.
+    - Query parameter tokens (?secret=...) are intentionally ignored.
     """
+    if path_token is not None:
+        if not WEBHOOK_SECRET:
+            return False
+        candidate = path_token.strip()
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate, WEBHOOK_SECRET)
+
     if not WEBHOOK_SECRET:
         return True
-    token = request.headers.get("X-Webhook-Secret", "").strip()
-    if not token:
+    header_token = request.headers.get("X-Webhook-Secret", "").strip()
+    if not header_token:
         return False
-    return hmac.compare_digest(token, WEBHOOK_SECRET)
+    return hmac.compare_digest(header_token, WEBHOOK_SECRET)
 
-from contextlib import asynccontextmanager
+def get_client_ip(request: Request) -> str:
+    """
+    Extract client IP behind trusted reverse proxy without trusting spoofable leftmost headers.
+    - If PROXY_IP_HEADER (e.g. CF-Connecting-IP, Fly-Client-IP) is configured, read that header.
+    - Otherwise, read X-Forwarded-For from the right by TRUSTED_PROXY_HOPS (default 1: rightmost
+      entry appended by the host proxy directly in front of the app), ignoring client-spoofed
+      leftmost entries.
+    - When TRUSTED_PROXY_HOPS == 0, ignore proxy headers and return direct peer request.client.host.
+    """
+    if PROXY_IP_HEADER:
+        header_ip = request.headers.get(PROXY_IP_HEADER, "").strip()
+        if header_ip:
+            return header_ip
+
+    if TRUSTED_PROXY_HOPS > 0:
+        forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
+        if forwarded_for:
+            ips = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
+            if ips:
+                idx = max(0, len(ips) - TRUSTED_PROXY_HOPS)
+                return ips[idx]
+
+    return request.client.host if request.client else "unknown"
 
 class SlidingWindowRateLimiter:
-    """In-memory rate limiter enforcing maximum requests per time window."""
+    """In-memory sliding-window rate limiter enforcing max requests per time window."""
     def __init__(self, max_requests: int = 30, window_seconds: int = 60):
         self.max_requests = max_requests
         self.window = window_seconds
         self._requests: Dict[str, List[float]] = {}
 
-    def is_allowed(self, client_id: str) -> bool:
-        # Exemption for FastAPI TestClient during automated test runs
-        if client_id.endswith("testclient"):
-            return True
+    def is_allowed(self, client_id: str, max_requests: Optional[int] = None) -> bool:
+        cap = max_requests if max_requests is not None else self.max_requests
         now = time.time()
         timestamps = self._requests.get(client_id, [])
         valid_ts = [t for t in timestamps if now - t < self.window]
-        if len(valid_ts) >= self.max_requests:
+        if len(valid_ts) >= cap:
             self._requests[client_id] = valid_ts
             return False
         valid_ts.append(now)
@@ -159,11 +230,17 @@ session_manager = SessionManager(REDIS_URL, SESSION_TTL_SECONDS)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Log clear startup warnings if security secrets or keyed salts are unconfigured."""
+    """Attach log redaction filters and log startup warnings if secrets are unset or non-URL-safe."""
+    attach_log_redaction_filters()
     if not WEBHOOK_SECRET:
         logger.warning(
-            "SECURITY WARNING: WEBHOOK_SECRET is unset. Webhook verification will allow all calls. "
-            "In production, configure WEBHOOK_SECRET to enforce Africa's Talking webhook authentication."
+            "SECURITY WARNING: WEBHOOK_SECRET is unset. Webhook verification will allow calls to /api/ussd "
+            "(while /api/ussd/{token} remains rejected). Configure WEBHOOK_SECRET in production."
+        )
+    elif not URL_SAFE_SECRET_REGEX.match(WEBHOOK_SECRET):
+        logger.warning(
+            "SECURITY WARNING: WEBHOOK_SECRET contains non-URL-safe characters (avoid /, ?, #, spaces). "
+            "Use letters/digits only (e.g. secrets.token_urlsafe or secrets.token_hex) for callback path routing."
         )
     if not PHONE_HASH_SALT:
         logger.warning(
@@ -404,6 +481,7 @@ def read_root():
         "scorer": SCORER_NAME,
         "similarity_threshold": SIMILARITY_THRESHOLD,
         "supported_channels": ["USSD (*384*24#)", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
+        "supported_channels": [f"USSD ({AT_USSD_CODE})", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "languages": ["en", "pcm", "ha", "yo", "ig"],
     }
 
@@ -417,7 +495,7 @@ def health_check():
     }
 
 # ---------------------------------------------------------------------------
-# USSD 2G Concise Legal Responses (Strictly <= 160 chars GSM Standard)
+# USSD 2G Concise Legal Responses (Strictly <= 160 chars GSM-7 Standard)
 # Grounded in Electoral Act 2026 & current INEC published regulations
 # ---------------------------------------------------------------------------
 USSD_RESPONSES = {
@@ -440,26 +518,72 @@ USSD_RESPONSES = {
     ("3", "4"): "END Masu bukata ta musamman suna da fifiko, takardar Braille EC30E da mataimaki. [Sec 54]",
 }
 
+TOPIC_MENUS = {
+    "1": (
+        "CON 1. Polling Rules\n"
+        "2. 2:30pm Queue Right\n"
+        "3. BVAS 24hr Rule\n"
+        "4. PWD Support"
+    ),
+    "2": (
+        "CON 1. Voting Rule\n"
+        "2. 2:30pm Queue Right\n"
+        "3. BVAS 24hr Rule\n"
+        "4. People with Disability"
+    ),
+    "3": (
+        "CON 1. Dokokin Zabe\n"
+        "2. Layin 2:30pm\n"
+        "3. Dokar BVAS 24hr\n"
+        "4. Masu Buqata Ta Musamman"
+    ),
+}
+
+def _resolve_from_cumulative_path(parts: List[str], existing_lang: Optional[str] = None) -> Dict[str, Optional[str]]:
+    """
+    Resolve active language and latest action from Africa's Talking's cumulative
+    `text` path (e.g. '1', '1*2', '9*1*8*2'), leveraging Redis session state for
+    active step tracking while remaining deterministic across replays or expired TTLs.
+    """
+    lang_idx: Optional[int] = None
+    resolved_lang: Optional[str] = None
+    for idx, tok in enumerate(parts):
+        if tok in ("1", "2", "3"):
+            lang_idx = idx
+            resolved_lang = tok
+            break
+
+    if not resolved_lang:
+        # Fallback if non-cumulative single-token client sends topic after Redis stored lang
+        if existing_lang in ("1", "2", "3") and len(parts) == 1 and parts[0] in ("4",):
+            return {"lang": existing_lang, "just_selected_lang": "0", "action": parts[0]}
+        return {"lang": None, "just_selected_lang": "0", "action": None}
+
+    if lang_idx is not None and lang_idx == len(parts) - 1:
+        return {"lang": resolved_lang, "just_selected_lang": "1", "action": None}
+
+    return {"lang": resolved_lang, "just_selected_lang": "0", "action": parts[-1]}
+
 def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber: str, text: str) -> PlainTextResponse:
     """
     Stateful USSD state machine handler backed by Redis session storage.
-    Enforces NDPA 2023 privacy, invalid-input recovery at all levels, and strict GSM <=160 char limits.
+    Enforces NDPA 2023 privacy, invalid-input recovery, expired-session path replay,
+    strict GSM-7 encoding, and <= 160 septet length limits.
     """
     try:
-        # If caller or automated test does not supply a persistent sessionId, assign a fresh transient session ID
+        # Assign transient session ID when caller omits sessionId (e.g. stateless unit checks)
         if not sessionId or sessionId == "unknown-session":
             sessionId = f"transient-{uuid.uuid4().hex[:8]}"
 
         phone_hash = hash_phone(phoneNumber)
         logger.info("USSD Session [%s] incoming from caller [%s] input: '%s'", sessionId, phone_hash, text)
 
-        # Retrieve active conversational state from Redis
+        # Retrieve active conversational state from Redis (or None if new/expired)
         session_data = session_manager.get_session(sessionId) or {}
-        validated_lang = session_data.get("validated_lang")
+        stored_lang = session_data.get("validated_lang") or None
 
         raw_input = text.strip() if text else ""
-        parts = [p.strip() for p in raw_input.split("*")] if raw_input else []
-        latest_token = parts[-1] if parts else ""
+        parts = [p.strip() for p in raw_input.split("*") if p.strip()] if raw_input else []
 
         response = ""
 
@@ -478,65 +602,11 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                 "2. Pidgin\n"
                 "3. Hausa"
             )
+        else:
+            state = _resolve_from_cumulative_path(parts, stored_lang)
+            validated_lang = state["lang"]
 
-        # Direct compound dial support (e.g. simulator shortcut '1*2' on initial dial)
-        elif not validated_lang and len(parts) >= 2 and parts[0] in ["1", "2", "3"]:
-            lang_cand = parts[0]
-            action_cand = parts[1]
-            answer = USSD_RESPONSES.get((lang_cand, action_cand))
-            if answer:
-                session_manager.save_session(sessionId, {
-                    "phone_hash": phone_hash,
-                    "current_step": "COMPLETED",
-                    "validated_lang": lang_cand,
-                    "topic": action_cand,
-                    "input_text": text,
-                    "service_code": serviceCode,
-                })
-                response = answer
-            else:
-                session_manager.save_session(sessionId, {
-                    "phone_hash": phone_hash,
-                    "current_step": "TOPIC_MENU",
-                    "validated_lang": lang_cand,
-                    "input_text": text,
-                    "service_code": serviceCode,
-                })
-                response = "CON Invalid option. Please select 1, 2, 3, or 4:"
-
-        # Tier 1: User hasn't established a validated language yet
-        elif not validated_lang:
-            if latest_token in ["1", "2", "3"]:
-                validated_lang = latest_token
-                session_manager.save_session(sessionId, {
-                    "phone_hash": phone_hash,
-                    "current_step": "TOPIC_MENU",
-                    "validated_lang": validated_lang,
-                    "input_text": text,
-                    "service_code": serviceCode,
-                })
-                if validated_lang == "1":  # English
-                    response = (
-                        "CON 1. Polling Rules\n"
-                        "2. 2:30pm Queue Right\n"
-                        "3. BVAS 24hr Rule\n"
-                        "4. PWD Support"
-                    )
-                elif validated_lang == "2":  # Pidgin
-                    response = (
-                        "CON 1. Voting Rule\n"
-                        "2. 2:30pm Queue Right\n"
-                        "3. BVAS 24hr Rule\n"
-                        "4. People with Disability"
-                    )
-                elif validated_lang == "3":  # Hausa
-                    response = (
-                        "CON 1. Dokokin Zabe\n"
-                        "2. Layin 2:30pm\n"
-                        "3. Dokar BVAS 24hr\n"
-                        "4. Masu Buqata Ta Musamman"
-                    )
-            else:
+            if not validated_lang:
                 # Invalid language selection recovery -> re-prompt language selection
                 session_manager.save_session(sessionId, {
                     "phone_hash": phone_hash,
@@ -547,21 +617,7 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                 })
                 response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
 
-        # Tier 2: Validated language established -> Process topic selection
-        else:
-            action = latest_token
-            answer = USSD_RESPONSES.get((validated_lang, action))
-            if answer:
-                session_manager.save_session(sessionId, {
-                    "phone_hash": phone_hash,
-                    "current_step": "COMPLETED",
-                    "validated_lang": validated_lang,
-                    "topic": action,
-                    "input_text": text,
-                    "service_code": serviceCode,
-                })
-                response = answer
-            else:
+            elif state["just_selected_lang"] == "1":
                 session_manager.save_session(sessionId, {
                     "phone_hash": phone_hash,
                     "current_step": "TOPIC_MENU",
@@ -569,11 +625,34 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                     "input_text": text,
                     "service_code": serviceCode,
                 })
-                # Invalid topic choice recovery -> re-prompt topic options
-                response = "CON Invalid option. Please select 1, 2, 3, or 4:"
+                response = TOPIC_MENUS[validated_lang]
 
-        # Strictly certify GSM 160-character limit
-        assert len(response) <= 160, f"GSM violation: response exceeded 160 chars ({len(response)})"
+            else:
+                action = state["action"] or ""
+                answer = USSD_RESPONSES.get((validated_lang, action))
+                if answer:
+                    session_manager.save_session(sessionId, {
+                        "phone_hash": phone_hash,
+                        "current_step": "COMPLETED",
+                        "validated_lang": validated_lang,
+                        "topic": action,
+                        "input_text": text,
+                        "service_code": serviceCode,
+                    })
+                    response = answer
+                else:
+                    session_manager.save_session(sessionId, {
+                        "phone_hash": phone_hash,
+                        "current_step": "TOPIC_MENU",
+                        "validated_lang": validated_lang,
+                        "input_text": text,
+                        "service_code": serviceCode,
+                    })
+                    response = "CON Invalid option. Please select 1, 2, 3, or 4:"
+
+        # Strictly certify GSM-7 encoding and <= 160 septet limit
+        assert is_gsm7(response), f"GSM-7 encoding violation in response: {response!r}"
+        assert gsm7_length(response) <= 160, f"GSM violation: response exceeded 160 septets ({gsm7_length(response)})"
 
         return PlainTextResponse(content=response, status_code=200)
 
@@ -582,11 +661,58 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
     except Exception as exc:
         logger.error("USSD Session processing error: %s", exc)
         return PlainTextResponse(
-            content="END Service temporarily unavailable. Please dial *384*24# again shortly.",
+            content=f"END Service temporarily unavailable. Please dial {AT_USSD_CODE} again shortly.",
             status_code=200,
         )
 
-# Africa's Talking USSD Webhook (Production)
+async def _extract_ussd_payload(
+    request: Request,
+    sessionId: Optional[str],
+    serviceCode: Optional[str],
+    phoneNumber: Optional[str],
+    text: Optional[str],
+    default_session: Optional[str] = None,
+) -> Dict[str, Optional[str]]:
+    """Normalize form-urlencoded (Africa's Talking) or JSON (Web Simulator) request bodies."""
+    content_type = request.headers.get("content-type", "")
+    if "application/json" in content_type:
+        try:
+            body = await request.json()
+            sessionId = body.get("sessionId", sessionId or default_session)
+            serviceCode = body.get("serviceCode", serviceCode or AT_USSD_CODE)
+            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
+            text = body.get("text", text or "")
+        except Exception:
+            pass
+
+    return {
+        "sessionId": sessionId or default_session,
+        "serviceCode": serviceCode or AT_USSD_CODE,
+        "phoneNumber": phoneNumber or "+2340000000000",
+        "text": text or "",
+    }
+
+def _process_africas_talking_ussd(request: Request, payload: Dict[str, Optional[str]], path_token: Optional[str] = None) -> PlainTextResponse:
+    """Shared handler for Africa's Talking production webhook (header or path secret)."""
+    if not verify_webhook_token(request, path_token=path_token):
+        logger.warning("Rejecting unauthorized USSD webhook request (missing/invalid secret).")
+        raise HTTPException(status_code=401, detail="Unauthorized: Invalid webhook secret")
+
+    client_ip = get_client_ip(request)
+    if client_ip != "testclient":
+        sess_key = payload["sessionId"] or "anon"
+        if not rate_limiter.is_allowed(f"at_sess:{sess_key}", max_requests=30):
+            logger.warning("Per-session rate limit exceeded on /api/ussd for session [%s]", sess_key)
+            return PlainTextResponse(content="END Network busy. Please try again in 1 minute.", status_code=200)
+
+    return handle_ussd_session(
+        sessionId=payload["sessionId"],
+        serviceCode=payload["serviceCode"] or AT_USSD_CODE,
+        phoneNumber=payload["phoneNumber"] or "+2340000000000",
+        text=payload["text"] or "",
+    )
+
+# Africa's Talking USSD Webhook (Production - Header Auth or Open when unconfigured)
 # POST /api/ussd
 @app.post("/api/ussd", response_class=PlainTextResponse)
 async def ussd_callback(
@@ -596,34 +722,26 @@ async def ussd_callback(
     phoneNumber: Optional[str] = Form(None),
     text: Optional[str] = Form(""),
 ):
-    # Rate limit check for gateway IP
-    client_ip = request.client.host if request.client else "unknown_gw"
-    if not rate_limiter.is_allowed(f"gw:{client_ip}"):
-        logger.warning("Rate limit exceeded on /api/ussd from gateway IP: %s", client_ip)
-        return PlainTextResponse(content="END Network busy. Please try again in 1 minute.", status_code=200)
+    payload = await _extract_ussd_payload(request, sessionId, serviceCode, phoneNumber, text)
+    return _process_africas_talking_ussd(request, payload, path_token=None)
 
-    # Security: Verify webhook secret token via X-Webhook-Secret header
-    if WEBHOOK_SECRET and not verify_webhook_token(request):
-        logger.warning("Rejecting unauthorized USSD webhook request (missing/invalid X-Webhook-Secret header).")
-        raise HTTPException(status_code=401, detail="Unauthorized: Invalid webhook secret")
-
-    content_type = request.headers.get("content-type", "")
-    if "application/json" in content_type:
-        try:
-            body = await request.json()
-            sessionId = body.get("sessionId", sessionId or "sim-session")
-            serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
-            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
-            text = body.get("text", text or "")
-        except Exception:
-            pass
-
-    return handle_ussd_session(
-        sessionId=sessionId,
-        serviceCode=serviceCode or "*384*24#",
-        phoneNumber=phoneNumber or "+2340000000000",
-        text=text or "",
-    )
+# Africa's Talking USSD Webhook (Production - Callback URL Path Secret)
+# POST /api/ussd/{webhook_token}
+@app.post("/api/ussd/{webhook_token}", response_class=PlainTextResponse)
+async def ussd_callback_with_path_secret(
+    webhook_token: str,
+    request: Request,
+    sessionId: Optional[str] = Form(None),
+    serviceCode: Optional[str] = Form(None),
+    phoneNumber: Optional[str] = Form(None),
+    text: Optional[str] = Form(""),
+):
+    """
+    Dedicated Africa's Talking Callback URL route when custom auth headers are unsupported.
+    Secrets in {webhook_token} are redacted from uvicorn access logs by NDPA2023LogFilter.
+    """
+    payload = await _extract_ussd_payload(request, sessionId, serviceCode, phoneNumber, text)
+    return _process_africas_talking_ussd(request, payload, path_token=webhook_token)
 
 # Dedicated Public Web Simulator USSD Endpoint
 # POST /api/simulator/ussd
@@ -637,29 +755,22 @@ async def simulator_ussd_callback(
 ):
     """
     Public USSD Webhook endpoint dedicated to browser-based 2G feature phone simulator.
-    Does not require Africa's Talking webhook secret; protected by IP/session rate limiting.
+    Protected by proxy-aware per-session (30/min) and shared-IP burst (300/min) rate limits
+    so multiple judges sharing one Wi-Fi NAT IP do not throttle one another.
     """
-    client_ip = request.client.host if request.client else "unknown_sim"
-    if not rate_limiter.is_allowed(f"sim:{client_ip}"):
-        logger.warning("Rate limit exceeded on /api/simulator/ussd from IP: %s", client_ip)
-        return PlainTextResponse(content="END Simulator rate limit exceeded. Please wait 1 minute.", status_code=200)
-
-    content_type = request.headers.get("content-type", "")
-    if "application/json" in content_type:
-        try:
-            body = await request.json()
-            sessionId = body.get("sessionId", sessionId or "sim-session")
-            serviceCode = body.get("serviceCode", serviceCode or "*384*24#")
-            phoneNumber = body.get("phoneNumber", phoneNumber or "+2348000000000")
-            text = body.get("text", text or "")
-        except Exception:
-            pass
+    payload = await _extract_ussd_payload(request, sessionId, serviceCode, phoneNumber, text, default_session="sim-session")
+    client_ip = get_client_ip(request)
+    if client_ip != "testclient":
+        sess_key = payload["sessionId"] or "anon"
+        if not rate_limiter.is_allowed(f"sim_sess:{client_ip}:{sess_key}", max_requests=30) or not rate_limiter.is_allowed(f"sim_ip:{client_ip}", max_requests=300):
+            logger.warning("Rate limit exceeded on /api/simulator/ussd from IP: %s", client_ip)
+            return PlainTextResponse(content="END Simulator rate limit exceeded. Please wait 1 minute.", status_code=200)
 
     return handle_ussd_session(
-        sessionId=sessionId,
-        serviceCode=serviceCode or "*384*24#",
-        phoneNumber=phoneNumber or "+2348000000000",
-        text=text or "",
+        sessionId=payload["sessionId"],
+        serviceCode=payload["serviceCode"] or AT_USSD_CODE,
+        phoneNumber=payload["phoneNumber"] or "+2348000000000",
+        text=payload["text"] or "",
     )
 
 _STOPWORDS = frozenset({
