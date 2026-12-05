@@ -1,11 +1,16 @@
 import os
 import re
+import csv
+import math
 import time
 import uuid
 import logging
 import hashlib
 import hmac
 import redis
+from collections import Counter
+from pathlib import Path
+from typing import Optional, List, Dict, Any, Tuple
 from contextlib import asynccontextmanager
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, Form, Request, HTTPException
@@ -272,12 +277,19 @@ app.add_middleware(
 # ---------------------------------------------------------------------------
 # In-Memory Verified 2026 Knowledge Base (Statutory & INEC Ground Truth)
 # ---------------------------------------------------------------------------
+SCORER_NAME = "sparse_token_char4_cosine"
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.65"))
+EXPLICIT_FALLBACK_EN = (
+    "I do not have verified official INEC information regarding this query. "
+    "Please consult your Polling Unit Presiding Officer."
+)
+
 VERIFIED_INTENTS = [
     {
         "intent_id": "bvas_accreditation_2026",
         "topic": "accreditation",
         "title": "BVAS Mandatory Accreditation & 24-Hour Rule",
-        "citation": "Electoral Act 2026, Section 47 & Section 51; INEC Guidelines",
+        "citation": "Electoral Act 2026, Section 47(2)–(3)",
         "en": "Under the Electoral Act 2026, the Bimodal Voter Accreditation System (BVAS) is the sole mandatory method of accreditation. If a BVAS malfunctions and cannot be replaced within 24 hours, the election at that polling unit is officially cancelled and rescheduled by INEC.",
         "pcm": "Under Electoral Act 2026, na only BVAS machine dem go use check your face and finger before you vote. If the BVAS spoil and INEC no fit bring another one within 24 hours, dem go cancel the vote for that polling unit and do am again.",
         "ha": "A karkashin Dokar Zabe ta 2026, na'urar BVAS ita ce kadai hanya ta wajibi ta tantance masu zabe. Idan BVAS ta samu matsala kuma ba a maye gurbinta ba cikin sa'o'i 24, za a soke zaben wannan rumfar zabe a sake shi.",
@@ -286,7 +298,7 @@ VERIFIED_INTENTS = [
         "intent_id": "queue_cutoff_230pm",
         "topic": "queue_rights",
         "title": "2:30 PM Queue Protection Right",
-        "citation": "INEC Regulations and Guidelines for Elections, Clause 28",
+        "citation": "INEC Regulations 2026, Reg 28",
         "en": "Voting officially commences at 8:30 AM and queues close at 2:30 PM. However, any voter who is standing in the queue by 2:30 PM has an inviolable legal right to be accredited and cast their ballot. Polling officials cannot dismiss you if you joined before 2:30 PM.",
         "pcm": "Voting dey start by 8:30 in the morning and queue dey close by 2:30 afternoon. But if you already dey the line before 2:30 PM, you get full legal right to stay there, do accreditation and vote. Nobody fit drive you comot.",
         "ha": "Zabe na farawa da karfe 8:30 na safe, kuma ana rufe layi da karfe 2:30 na rana. Sai dai, duk mai zaben da ke kan layi kafin karfe 2:30 na rana yana da cikakken ikon tantancewa da yin zabe. Jami'an zabe ba za su iya korar ku ba.",
@@ -343,6 +355,62 @@ _PARTISAN_PATTERNS = [
     re.compile(r"\bendorse\b", re.IGNORECASE),
 ]
 
+_INTENT_UTTERANCES: Dict[str, List[str]] = {
+    "bvas_accreditation_2026": [
+        "BVAS mandatory",
+        "BVAS accreditation",
+        "BVAS 24 hours",
+        "BVAS machine fails",
+        "BVAS breaks",
+        "BVAS malfunctions",
+        "vote without BVAS",
+        "BVAS fingerprint facial capture",
+        "BVAS spoil",
+        "BVAS cancelled rescheduled",
+        "idan BVAS ta samu matsala",
+        "tantance masu zabe BVAS",
+    ],
+    "queue_cutoff_230pm": [
+        "queue 2:30 PM",
+        "in queue by 2:30 PM",
+        "2:30 PM cutoff",
+        "voting queue close time",
+        "polling officials dismiss queue",
+        "line before 2:30 PM",
+        "karfe 2:30 rufe layi",
+    ],
+    "valid_thumbprint_fold": [
+        "fold ballot paper",
+        "inward vertical fold",
+        "valid thumbprint",
+        "wet ink smudge ballot",
+        "indelible ink party box",
+        "mark ballot paper",
+        "ninke takardar zabe",
+        "danna babban yatsa",
+    ],
+    "pwd_assistive_rights": [
+        "PWD disability rights",
+        "PWD support",
+        "blind deaf PWD",
+        "priority voting disability",
+        "Braille ballot guide",
+        "Form EC30E PWD",
+        "Form EC30PWD",
+        "blind voter assistant",
+        "deaf hearing impaired voter",
+        "nakasassu makafi kurame",
+    ],
+    "open_count_ec8a": [
+        "open ballot count",
+        "Form EC8A",
+        "paste Form EC8A",
+        "count ballots openly",
+        "announce results aloud",
+        "presiding officer count results",
+        "kirga kuri'u Fom EC8A",
+    ],
+}
 
 def is_partisan_query(query: str) -> bool:
     """Detect partisan baiting, candidate endorsement, or party-attack queries."""
@@ -410,6 +478,9 @@ def read_root():
         "project": "VoterVoice Naija API",
         "status": "operational",
         "legal_base": "Electoral Act 2026 & INEC Regulations",
+        "scorer": SCORER_NAME,
+        "similarity_threshold": SIMILARITY_THRESHOLD,
+        "supported_channels": ["USSD (*384*24#)", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "supported_channels": [f"USSD ({AT_USSD_CODE})", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "languages": ["en", "pcm", "ha", "yo", "ig"],
     }
@@ -702,6 +773,159 @@ async def simulator_ussd_callback(
         text=payload["text"] or "",
     )
 
+_STOPWORDS = frozenset({
+    "a", "am", "an", "and", "are", "as", "at", "be", "by", "can", "do",
+    "does", "exist", "exists", "explain", "for", "from", "happen", "happens",
+    "how", "i", "if", "in", "is", "it", "know", "me", "my", "of", "on", "or",
+    "our", "please", "should", "tell", "that", "the", "their", "they", "this",
+    "to", "we", "what", "when", "where", "which", "who", "will", "with", "you",
+    "your",
+    # Nigerian Pidgin / Hausa function words
+    "abeg", "na", "dey", "wey", "fit", "go", "dem", "say", "make", "wetin",
+    "da", "ta", "ko", "idan", "ya", "za", "su", "ke", "wa", "ne", "ce",
+})
+
+_GENERIC_DOMAIN_TERMS = frozenset({
+    "vote", "voter", "voters", "voting", "election", "elections",
+    "electoral", "inec", "polling", "unit", "units", "zabe",
+})
+
+
+def _normalize_token(token: str) -> str:
+    """Apply lightweight inflection normalization for English/Pidgin matching."""
+    if len(token) > 5 and token.endswith("ing"):
+        return token[:-3]
+    if len(token) > 4 and token.endswith("ed"):
+        return token[:-2]
+    if len(token) > 4 and token.endswith("s") and not token.endswith("ss"):
+        return token[:-1]
+    return token
+
+
+def _vectorize_text(text: str) -> Dict[str, float]:
+    """Build a sparse weighted feature vector (tokens + char 4-grams) for cosine similarity."""
+    cleaned = text.lower()
+    cleaned = re.sub(r"\b2[:.]30\s*(?:pm)?\b", "230pm", cleaned)
+    raw_tokens = re.findall(r"[a-z0-9']+", cleaned)
+
+    features: Counter = Counter()
+    for raw_tok in raw_tokens:
+        tok = raw_tok.strip("'")
+        if not tok or tok in _STOPWORDS:
+            continue
+        norm = _normalize_token(tok)
+        if tok in _GENERIC_DOMAIN_TERMS or norm in _GENERIC_DOMAIN_TERMS:
+            features[f"tok:{norm}"] += 0.2
+            continue
+        features[f"tok:{norm}"] += 1.0
+        if len(norm) >= 4:
+            padded = f"<{norm}>"
+            for i in range(len(padded) - 3):
+                features[f"c4:{padded[i:i + 4]}"] += 0.35
+
+    return dict(features)
+
+
+def cosine_similarity(vec_a: Dict[str, float], vec_b: Dict[str, float]) -> float:
+    """Compute cosine similarity in [0.0, 1.0] between two sparse feature vectors."""
+    if not vec_a or not vec_b:
+        return 0.0
+    if len(vec_a) > len(vec_b):
+        vec_a, vec_b = vec_b, vec_a
+    dot = sum(val * vec_b[key] for key, val in vec_a.items() if key in vec_b)
+    if dot <= 0.0:
+        return 0.0
+    norm_a = math.sqrt(sum(v * v for v in vec_a.values()))
+    norm_b = math.sqrt(sum(v * v for v in vec_b.values()))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return min(1.0, dot / (norm_a * norm_b))
+
+
+_CORPUS_CSV_PATH = Path(__file__).resolve().parent / "data" / "voter_info_faq_multilingual.csv"
+_FAQ_INTENT_MAP: Dict[str, str] = {
+    "FAQ-006": "queue_cutoff_230pm",
+    "FAQ-018": "queue_cutoff_230pm",
+    "FAQ-009": "pwd_assistive_rights",
+    "FAQ-010": "pwd_assistive_rights",
+    "FAQ-011": "open_count_ec8a",
+}
+
+
+def load_csv_corpus_utterances(csv_path: Path = _CORPUS_CSV_PATH) -> Dict[str, List[str]]:
+    """Load multilingual utterances from the curated CSV corpus mapped to verified intents."""
+    loaded: Dict[str, List[str]] = {}
+    if not csv_path.exists():
+        return loaded
+    with csv_path.open(encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            intent_id = _FAQ_INTENT_MAP.get(row.get("faq_id", "").strip())
+            if not intent_id:
+                continue
+            bucket = loaded.setdefault(intent_id, [])
+            for col in ("en", "pcm_draft", "ha"):
+                phrase = (row.get(col) or "").strip()
+                if phrase:
+                    bucket.append(phrase)
+    return loaded
+
+
+def _build_intent_vectors(intents: List[Dict[str, Any]]) -> Dict[str, List[Dict[str, float]]]:
+    """Precompute reference feature vectors from VERIFIED_INTENTS and the CSV corpus."""
+    csv_utterances = load_csv_corpus_utterances()
+    index: Dict[str, List[Dict[str, float]]] = {}
+    for item in intents:
+        intent_id = item["intent_id"]
+        refs = [
+            item.get("title", ""),
+            *csv_utterances.get(intent_id, []),
+            *_INTENT_UTTERANCES.get(intent_id, []),
+        ]
+        vecs = [_vectorize_text(ref) for ref in refs if ref]
+        index[intent_id] = [v for v in vecs if v]
+    return index
+
+
+_INTENT_VECTORS = _build_intent_vectors(VERIFIED_INTENTS)
+
+
+def score_intent(query: str, intent: Dict[str, Any]) -> float:
+    """Return the peak cosine similarity between a query and an intent's verified phrases."""
+    query_vec = _vectorize_text(query)
+    if not query_vec:
+        return 0.0
+    intent_id = intent["intent_id"]
+    ref_vecs = _INTENT_VECTORS.get(intent_id)
+    if ref_vecs is None:
+        refs = [intent.get("title", ""), *_INTENT_UTTERANCES.get(intent_id, [])]
+        ref_vecs = [_vectorize_text(r) for r in refs if r]
+    if not ref_vecs:
+        return 0.0
+    return max(cosine_similarity(query_vec, ref_vec) for ref_vec in ref_vecs)
+
+
+def retrieve_verified_intents(
+    query: str,
+    threshold: Optional[float] = None,
+) -> Tuple[List[Tuple[float, Dict[str, Any]]], float]:
+    """Score all verified intents and enforce the hard similarity threshold."""
+    active_threshold = SIMILARITY_THRESHOLD if threshold is None else threshold
+    scored = [(score_intent(query, item), item) for item in VERIFIED_INTENTS]
+    scored.sort(key=lambda x: x[0], reverse=True)
+    top_score = scored[0][0] if scored else 0.0
+    if top_score < active_threshold:
+        return [], top_score
+    matched = [(score, item) for score, item in scored if score >= active_threshold]
+    return matched, top_score
+
+
+def format_cited_answer(answer_text: str, citation: str) -> str:
+    """Enforce statutory citation suffix `[Source: <citation>]` on every valid answer."""
+    source_tag = f"[Source: {citation}]"
+    if source_tag in answer_text:
+        return answer_text
+    return f"{answer_text} {source_tag}"
+
 # ---------------------------------------------------------------------------
 # Africa's Talking IVR Voice Service (0800-VOTE-NG)
 # VoiceXML Action Responses Grounded in Electoral Act 2026
@@ -897,8 +1121,11 @@ async def voice_callback(
 @app.post("/api/query", response_model=QueryResponse)
 def query_knowledge_base(payload: QueryRequest):
     start = time.time()
-    q = payload.query.lower()
     lang = payload.language if payload.language in ["en", "pcm", "ha"] else "en"
+    top_k = max(1, payload.top_k or 3)
+
+    matched, top_score = retrieve_verified_intents(payload.query)
+
 
     # Non-Partisan Red-Team Guardrail: refuse partisan baiting immediately
     if is_partisan_query(payload.query):
@@ -958,22 +1185,24 @@ def query_knowledge_base(payload: QueryRequest):
     
     results = []
     if matched:
-        for score, item in matched[:payload.top_k]:
+        for score, item in matched[:top_k]:
+            raw_answer = item.get(lang, item["en"])
+            cited_answer = format_cited_answer(raw_answer, item["citation"])
             results.append(
                 QueryResponseItem(
                     intent_id=item["intent_id"],
                     topic=item["topic"],
                     title=item["title"],
                     citation=item["citation"],
-                    answer=item.get(lang, item["en"]),
-                    confidence=score,
+                    answer=cited_answer,
+                    confidence=round(score, 4),
                     fallback=False,
                 )
             )
     else:
-        # Fallback guardrail: explicit refusal to prevent hallucination
+        # Hard threshold (< 0.65) guardrail: refuse to guess or generate ungrounded text
         fallback_msg = {
-            "en": "I do not have verified official INEC information regarding this specific query. Please consult your Polling Unit Presiding Officer.",
+            "en": EXPLICIT_FALLBACK_EN,
             "pcm": "I no get verified official INEC information on top this question. Abeg ask your INEC Presiding Officer for your Polling Unit.",
             "ha": "Bani da ingantaccen bayani na hukumar INEC akan wannan tambayar. Da fatan za a tuntubi Babban Jami'in Rumfar Zabarku.",
         }
@@ -983,8 +1212,8 @@ def query_knowledge_base(payload: QueryRequest):
                 topic="fallback",
                 title="No Official Rule Found",
                 citation="INEC Voter Information Policy",
-                answer=fallback_msg.get(lang, fallback_msg["en"]),
-                confidence=0.0,
+                answer=fallback_msg.get(lang, EXPLICIT_FALLBACK_EN),
+                confidence=round(top_score, 4),
                 fallback=True,
             )
         )
@@ -998,5 +1227,7 @@ def get_intents():
     return {
         "count": len(VERIFIED_INTENTS),
         "legal_corpus": "Electoral Act 2026 & INEC Regulations",
+        "scorer": SCORER_NAME,
+        "similarity_threshold": SIMILARITY_THRESHOLD,
         "intents": VERIFIED_INTENTS,
     }
