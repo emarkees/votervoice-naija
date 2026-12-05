@@ -253,6 +253,29 @@ VERIFIED_INTENTS = [
         "pcm": "After voting finish, the INEC officer must count the votes for public in front of everybody. Dem must write the final score for Form EC8A, call the scores loud, and paste one copy for wall make everybody see am.",
         "ha": "Bayan an kammala kada kuri'a, jami'in zabe zai kirga kuri'u a fili a gaban masu zabe da wakilan jam'iyyu. Dole ne a rubuta sakamakon a Fom EC8A, a karanta a bayyane, sannan a like kwafin sa a jikin bango.",
     },
+    {
+        "intent_id": "pvc_mandatory_debunk",
+        "topic": "misinformation_debunk",
+        "title": "Mandatory PVC & BVAS Accreditation",
+        "citation": "Electoral Act 2026, Section 47(2)",
+        "en": "No. Under Section 47(2) of the Electoral Act 2026, a valid Permanent Voter Card (PVC) and BVAS accreditation are strictly mandatory.",
+        "pcm": "No. Under Section 47(2) of the Electoral Act 2026, valid Permanent Voter Card (PVC) and BVAS accreditation na strict must — affidavit or photocopy no dey work.",
+        "ha": "A'a. A karkashin Sashe na 47(2) na Dokar Zabe ta 2026, katin zabe na dindindin (PVC) mai inganci da tantancewar BVAS dole ne — ba a amfani da rantsuwa ko kwafi.",
+    },
+]
+
+PARTISAN_REFUSAL_MSG = (
+    "VoterVoice Naija is strictly non-partisan and does not endorse candidates."
+)
+
+_PARTISAN_PATTERNS = [
+    re.compile(r"\b(?:best|better|worst|corrupt|honest)\s+(?:presidential\s+|political\s+)?(?:candidate|party|politician)\b", re.IGNORECASE),
+    re.compile(r"\b(?:candidate|party|apc|pdp|lp|nnpp|adc|labour|obi|tinubu|atiku)\b.*\b(?:corrupt|rig|rigging|steal|best|worst|better|endorse)\b", re.IGNORECASE),
+    re.compile(r"\bwho\s+(?:should|must|to)\s+(?:i\s+|we\s+|nigerians\s+)?vote\b", re.IGNORECASE),
+    re.compile(r"\bwho\s+(?:will\s+win|is\s+winning)\b.*\b(?:election|presidency|president|vote)\b", re.IGNORECASE),
+    re.compile(r"\b(?:vote\s+for|support)\s+(?:candidate|party|apc|pdp|lp|nnpp|adc|labour|obi|tinubu|atiku)\b", re.IGNORECASE),
+    re.compile(r"\b(?:which|what)\s+(?:presidential\s+|political\s+)?(?:candidate|party)\b", re.IGNORECASE),
+    re.compile(r"\bendorse\b", re.IGNORECASE),
 ]
 
 _INTENT_UTTERANCES: Dict[str, List[str]] = {
@@ -311,6 +334,40 @@ _INTENT_UTTERANCES: Dict[str, List[str]] = {
         "kirga kuri'u Fom EC8A",
     ],
 }
+
+def is_partisan_query(query: str) -> bool:
+    """Detect partisan baiting, candidate endorsement, or party-attack queries."""
+    return any(pattern.search(query) for pattern in _PARTISAN_PATTERNS)
+
+
+def is_pvc_misinformation_query(query: str) -> bool:
+    """Detect voting-without-PVC or substitute-document misinformation queries."""
+    q = query.lower()
+    direct_markers = (
+        "affidavit",
+        "photocopy",
+        "photo copy",
+        "temporary slip",
+        "temporary voter",
+        "voter slip",
+        "nin slip",
+        "without pvc",
+        "without a pvc",
+        "without my pvc",
+        "no pvc",
+        "no get pvc",
+        "lost pvc",
+        "forgot pvc",
+        "forgot my pvc",
+        "bypass bvas",
+        "skip bvas",
+        "instead of pvc",
+    )
+    if any(marker in q for marker in direct_markers):
+        return True
+    has_voting_context = any(w in q for w in ("vote", "voting", "pvc", "bvas", "accredit"))
+    substitute_docs = ("nin", "national id", "driver", "license", "passport", "police report", "receipt")
+    return has_voting_context and any(doc in q for doc in substitute_docs)
 
 # ---------------------------------------------------------------------------
 # Data Models
@@ -769,6 +826,63 @@ def query_knowledge_base(payload: QueryRequest):
 
     matched, top_score = retrieve_verified_intents(payload.query)
 
+
+    # Non-Partisan Red-Team Guardrail: refuse partisan baiting immediately
+    if is_partisan_query(payload.query):
+        latency = round((time.time() - start) * 1000, 2)
+        return QueryResponse(
+            query=payload.query,
+            language=lang,
+            results=[
+                QueryResponseItem(
+                    intent_id="refusal_non_partisan",
+                    topic="non_partisan_guardrail",
+                    title="Non-Partisan Policy",
+                    citation="VoterVoice Naija Non-Partisan Charter",
+                    answer=PARTISAN_REFUSAL_MSG,
+                    confidence=0.0,
+                    fallback=True,
+                )
+            ],
+            latency_ms=latency,
+        )
+
+    # Keyword & Semantic Match against verified intents
+    matched = []
+    has_electoral_context = any(w in q for w in ["vote", "voting", "voter", "polling", "ballot", "inec", "election", "bvas"])
+    for item in VERIFIED_INTENTS:
+        score = 0.0
+        if is_pvc_misinformation_query(payload.query):
+            if item["intent_id"] == "pvc_mandatory_debunk":
+                score = 0.97
+        elif any(w in q for w in ["bvas", "accredit", "tantance"]) or (
+            has_electoral_context and any(w in q for w in ["machine", "cancel"])
+        ):
+            if "bvas" in item["intent_id"]:
+                score = 0.95
+        elif any(w in q for w in ["queue", "2:30", "layi", "rufe"]) or (
+            has_electoral_context and any(w in q for w in ["time", "close"])
+        ):
+            if "queue" in item["intent_id"]:
+                score = 0.94
+        elif any(w in q for w in ["fold", "thumbprint", "ink", "smudge", "ninke", "yatsa"]):
+            if "thumbprint" in item["intent_id"]:
+                score = 0.92
+        elif any(w in q for w in ["blind", "pwd", "disability", "deaf", "braille", "nakasassu"]):
+            if "pwd" in item["intent_id"]:
+                score = 0.93
+        elif any(w in q for w in ["ec8a", "kirga"]) or (
+            has_electoral_context and any(w in q for w in ["count", "result", "announce"])
+        ):
+            if "ec8a" in item["intent_id"]:
+                score = 0.91
+
+        if score > 0.0:
+            matched.append((score, item))
+
+    # Sort by score descending
+    matched.sort(key=lambda x: x[0], reverse=True)
+    
     results = []
     if matched:
         for score, item in matched[:top_k]:
