@@ -17,9 +17,12 @@ from pydantic import BaseModel
 # NDPA 2023 PRIVACY, KEYED HASHING & LOGGING ARCHITECTURE
 # ==============================================================================
 PHONE_REGEX = re.compile(r"(\+?234\d{10}|0[789][01]\d{8})")
+URL_SAFE_SECRET_REGEX = re.compile(r"^[A-Za-z0-9_-]+$")
 PHONE_HASH_SALT = os.getenv("PHONE_HASH_SALT", "").strip()
 WEBHOOK_SECRET = os.getenv("WEBHOOK_SECRET", "").strip()
 AT_USSD_CODE = os.getenv("AT_USSD_CODE", "*384*24#").strip() or "*384*24#"
+PROXY_IP_HEADER = os.getenv("PROXY_IP_HEADER", "").strip()
+TRUSTED_PROXY_HOPS = max(0, int(os.getenv("TRUSTED_PROXY_HOPS", "1")))
 
 # GSM 03.38 (GSM-7) Default Alphabet & Extension Table
 GSM7_BASIC = frozenset(
@@ -104,26 +107,48 @@ SESSION_TTL_SECONDS = int(os.getenv("REDIS_SESSION_TTL", "60"))
 def verify_webhook_token(request: Request, path_token: Optional[str] = None) -> bool:
     """
     Validates incoming webhook request using constant-time comparison against WEBHOOK_SECRET.
-    Supports either the X-Webhook-Secret header or the dedicated path token /api/ussd/{token}
-    (since Africa's Talking USSD setup only provides a Callback URL field).
-    Query parameter tokens (?secret=...) are intentionally ignored.
+    - When path_token is provided (/api/ussd/{webhook_token}), WEBHOOK_SECRET MUST be set
+      and path_token must match WEBHOOK_SECRET (never fail-open when WEBHOOK_SECRET is unset).
+    - When path_token is None (/api/ussd), requires X-Webhook-Secret header if WEBHOOK_SECRET is set.
+    - Query parameter tokens (?secret=...) are intentionally ignored.
     """
+    if path_token is not None:
+        if not WEBHOOK_SECRET:
+            return False
+        candidate = path_token.strip()
+        if not candidate:
+            return False
+        return hmac.compare_digest(candidate, WEBHOOK_SECRET)
+
     if not WEBHOOK_SECRET:
         return True
     header_token = request.headers.get("X-Webhook-Secret", "").strip()
-    candidate = header_token or (path_token.strip() if path_token else "")
-    if not candidate:
+    if not header_token:
         return False
-    return hmac.compare_digest(candidate, WEBHOOK_SECRET)
+    return hmac.compare_digest(header_token, WEBHOOK_SECRET)
 
 def get_client_ip(request: Request) -> str:
-    """Extract client IP behind reverse proxy (X-Forwarded-For / X-Real-IP)."""
-    forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
-    if forwarded_for:
-        return forwarded_for.split(",")[0].strip()
-    real_ip = request.headers.get("X-Real-IP", "").strip()
-    if real_ip:
-        return real_ip
+    """
+    Extract client IP behind trusted reverse proxy without trusting spoofable leftmost headers.
+    - If PROXY_IP_HEADER (e.g. CF-Connecting-IP, Fly-Client-IP) is configured, read that header.
+    - Otherwise, read X-Forwarded-For from the right by TRUSTED_PROXY_HOPS (default 1: rightmost
+      entry appended by the host proxy directly in front of the app), ignoring client-spoofed
+      leftmost entries.
+    - When TRUSTED_PROXY_HOPS == 0, ignore proxy headers and return direct peer request.client.host.
+    """
+    if PROXY_IP_HEADER:
+        header_ip = request.headers.get(PROXY_IP_HEADER, "").strip()
+        if header_ip:
+            return header_ip
+
+    if TRUSTED_PROXY_HOPS > 0:
+        forwarded_for = request.headers.get("X-Forwarded-For", "").strip()
+        if forwarded_for:
+            ips = [ip.strip() for ip in forwarded_for.split(",") if ip.strip()]
+            if ips:
+                idx = max(0, len(ips) - TRUSTED_PROXY_HOPS)
+                return ips[idx]
+
     return request.client.host if request.client else "unknown"
 
 class SlidingWindowRateLimiter:
@@ -200,12 +225,17 @@ session_manager = SessionManager(REDIS_URL, SESSION_TTL_SECONDS)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Attach log redaction filters and log startup warnings if secrets are unset."""
+    """Attach log redaction filters and log startup warnings if secrets are unset or non-URL-safe."""
     attach_log_redaction_filters()
     if not WEBHOOK_SECRET:
         logger.warning(
-            "SECURITY WARNING: WEBHOOK_SECRET is unset. Webhook verification will allow all calls. "
-            "In production, configure WEBHOOK_SECRET to enforce Africa's Talking webhook authentication."
+            "SECURITY WARNING: WEBHOOK_SECRET is unset. Webhook verification will allow calls to /api/ussd "
+            "(while /api/ussd/{token} remains rejected). Configure WEBHOOK_SECRET in production."
+        )
+    elif not URL_SAFE_SECRET_REGEX.match(WEBHOOK_SECRET):
+        logger.warning(
+            "SECURITY WARNING: WEBHOOK_SECRET contains non-URL-safe characters (avoid /, ?, #, spaces). "
+            "Use letters/digits only (e.g. secrets.token_urlsafe or secrets.token_hex) for callback path routing."
         )
     if not PHONE_HASH_SALT:
         logger.warning(
@@ -535,7 +565,7 @@ async def _extract_ussd_payload(
 
 def _process_africas_talking_ussd(request: Request, payload: Dict[str, Optional[str]], path_token: Optional[str] = None) -> PlainTextResponse:
     """Shared handler for Africa's Talking production webhook (header or path secret)."""
-    if WEBHOOK_SECRET and not verify_webhook_token(request, path_token=path_token):
+    if not verify_webhook_token(request, path_token=path_token):
         logger.warning("Rejecting unauthorized USSD webhook request (missing/invalid secret).")
         raise HTTPException(status_code=401, detail="Unauthorized: Invalid webhook secret")
 

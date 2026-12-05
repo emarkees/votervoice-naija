@@ -104,13 +104,13 @@ Every single feature, endpoint, and prompt in VoterVoice Naija maps directly to 
 ### Data Contracts
 1. **USSD Production Webhook (`POST /api/ussd` & `POST /api/ussd/{webhook_token}`):**
    - **Request Form Data:** `sessionId`, `serviceCode`, `phoneNumber`, `text`
-   - **Auth:** When `WEBHOOK_SECRET` is configured, requests must supply either the `X-Webhook-Secret` header or the secret callback path (`/api/ussd/<WEBHOOK_SECRET>` for Africa's Talking dashboard URL field).
+   - **Auth:** When `WEBHOOK_SECRET` is configured (use URL-safe letters/digits only, e.g., `secrets.token_hex(16)` or `secrets.token_urlsafe(24)`, and rotate after demos), requests must supply either the `X-Webhook-Secret` header on `/api/ussd` or the secret callback path (`/api/ussd/<WEBHOOK_SECRET>` for Africa's Talking dashboard URL field). If `WEBHOOK_SECRET` is unset, `POST /api/ussd/{anything}` is strictly rejected (`401`).
    - **Rate Limit:** Keyed per `sessionId` (30 requests/minute) so shared carrier egress IPs do not throttle concurrent callers.
    - **Response Format:** Plain text (`GSM-7` only) starting with `CON ` (continue session) or `END ` (terminate session), length <= 160 septets.
 2. **Web Simulator USSD Endpoint (`POST /api/simulator/ussd`):**
    - **Consumers:** Browser-based 2G Nokia Web Simulator (`frontend/src/components/PhoneSimulator.tsx`), which cannot hold server-side webhook secrets.
    - **Request Form Data or JSON:** `sessionId`, `serviceCode`, `phoneNumber`, `text`
-   - **Auth & Rate Limit:** Public endpoint (no webhook secret required); protected via proxy-aware (`X-Forwarded-For`) per-session limit (30 req/min per `client_ip:sessionId`) plus a shared-IP burst limit (300 req/min per `client_ip`) so judges on shared Wi-Fi do not throttle each other.
+   - **Auth & Rate Limit:** Public endpoint (no webhook secret required); protected via trusted-proxy client IP extraction (`PROXY_IP_HEADER` if set, otherwise `X-Forwarded-For` indexed from the right by `TRUSTED_PROXY_HOPS=1` so client-spoofed leftmost entries cannot reset limits) keyed per `client_ip:sessionId` (30 req/min) plus a shared-IP burst limit (300 req/min per `client_ip`) so judges on shared Wi-Fi do not throttle each other.
    - **Response Format:** Plain text (`GSM-7` only) starting with `CON ` or `END `, length <= 160 septets.
 3. **Intent Query API (`POST /api/query`):**
    - **Request JSON:** `{"query": "wetin be BVAS", "language": "pcm"}`

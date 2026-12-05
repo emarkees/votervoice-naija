@@ -42,9 +42,24 @@ def test_keyed_hmac_phone_hashing():
         assert hash_keyed == main.hash_phone(raw_phone)
 
 
+def test_webhook_secret_path_rejected_when_secret_unset():
+    """Verify POST /api/ussd/{anything} is strictly rejected if WEBHOOK_SECRET is unset."""
+    with patch.object(main, "WEBHOOK_SECRET", ""):
+        res = client.post("/api/ussd/anything", data={
+            "sessionId": "test-unset-secret",
+            "serviceCode": "*384*24#",
+            "phoneNumber": "+2348012345678",
+            "text": ""
+        })
+        assert res.status_code == 401
+
+
 def test_webhook_secret_header_and_path_authorization():
     """Verify webhook secret validates X-Webhook-Secret header and /api/ussd/{token} path."""
-    secret = "super-secret-ussd-token"
+    secret = "superSecretUssdToken123"
+    assert main.URL_SAFE_SECRET_REGEX.match(secret)
+    assert not main.URL_SAFE_SECRET_REGEX.match("bad/secret?with#chars")
+
     with patch.object(main, "WEBHOOK_SECRET", secret):
         # 1. No secret -> rejected
         res_unauth = client.post("/api/ussd", data={
@@ -91,7 +106,7 @@ def test_webhook_secret_header_and_path_authorization():
         assert res_path.status_code == 200
         assert res_path.text.startswith("CON Welcome")
 
-        # 5. Wrong callback path token -> rejected
+        # 5. Wrong callback path token -> rejected even if header matches
         res_bad_path = client.post(
             "/api/ussd/wrong-token",
             data={
@@ -100,6 +115,7 @@ def test_webhook_secret_header_and_path_authorization():
                 "phoneNumber": "+2348012345678",
                 "text": ""
             },
+            headers={"X-Webhook-Secret": secret},
         )
         assert res_bad_path.status_code == 401
 
@@ -209,14 +225,15 @@ def test_gsm7_encoding_and_160_septet_strict_bounds_on_all_responses():
 
 def test_proxy_aware_rate_limiter_per_session_shared_wifi():
     """
-    Verify X-Forwarded-For client IP + sessionId keying protects simulator without
-    throttling distinct judge sessions sharing the same Wi-Fi NAT IP.
+    Verify rightmost proxy-appended X-Forwarded-For IP + sessionId keying protects simulator
+    without throttling distinct judge sessions sharing the same Wi-Fi NAT IP, and prevents
+    spoofed leftmost X-Forwarded-For entries from resetting rate limits.
     """
     shared_wifi_ip = "203.0.113.50"
-    headers = {"X-Forwarded-For": f"{shared_wifi_ip}, 10.0.0.1"}
 
-    # Judge A hits 30 requests on session A -> allowed
+    # Judge A hits 30 requests on session A (even with rotating spoofed leftmost headers) -> allowed
     for i in range(30):
+        headers = {"X-Forwarded-For": f"198.51.100.{i}, {shared_wifi_ip}"}
         res = client.post(
             "/api/simulator/ussd",
             json={"sessionId": "judge-a-sess", "text": ""},
@@ -225,11 +242,11 @@ def test_proxy_aware_rate_limiter_per_session_shared_wifi():
         assert res.status_code == 200
         assert res.text.startswith("CON Welcome")
 
-    # Judge A's 31st request in same minute -> throttled
+    # Judge A's 31st request with a NEW random spoofed leftmost header -> STILL throttled!
     res_throttled = client.post(
         "/api/simulator/ussd",
         json={"sessionId": "judge-a-sess", "text": ""},
-        headers=headers,
+        headers={"X-Forwarded-For": f"192.0.2.99, {shared_wifi_ip}"},
     )
     assert res_throttled.status_code == 200
     assert "rate limit exceeded" in res_throttled.text.lower()
@@ -238,10 +255,22 @@ def test_proxy_aware_rate_limiter_per_session_shared_wifi():
     res_judge_b = client.post(
         "/api/simulator/ussd",
         json={"sessionId": "judge-b-sess", "text": ""},
-        headers=headers,
+        headers={"X-Forwarded-For": shared_wifi_ip},
     )
     assert res_judge_b.status_code == 200
     assert res_judge_b.text.startswith("CON Welcome")
+
+
+def test_proxy_ip_header_override():
+    """Verify PROXY_IP_HEADER (e.g. CF-Connecting-IP) is respected when configured."""
+    with patch.object(main, "PROXY_IP_HEADER", "CF-Connecting-IP"):
+        res = client.post(
+            "/api/simulator/ussd",
+            json={"sessionId": "cf-sess-1", "text": ""},
+            headers={"CF-Connecting-IP": "203.0.113.77", "X-Forwarded-For": "1.2.3.4"},
+        )
+        assert res.status_code == 200
+        assert res.text.startswith("CON Welcome")
 
 
 def test_safe_end_fallback_and_configurable_ussd_code():
