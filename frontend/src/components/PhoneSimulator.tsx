@@ -1,7 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { Phone, PhoneOff, Volume2, ShieldCheck } from 'lucide-react';
+import { Phone, PhoneOff, Volume2, ShieldCheck, Eye, Contrast } from 'lucide-react';
+import EC30PWDGuidanceModal from './EC30PWDGuidanceModal';
+import { getHighContrastToggleAttributes } from './accessibilityAudit';
 import {
   createVoicePlaybackController,
   resolveVoicePrompt,
@@ -145,6 +147,8 @@ export default function PhoneSimulator() {
   const [dialedNumber, setDialedNumber] = useState('');
   const [callActive, setCallActive] = useState(false);
   const [callDuration, setCallDuration] = useState(0);
+  const [pwdModalOpen, setPwdModalOpen] = useState(false);
+  const [highContrast, setHighContrast] = useState(false);
   const [voiceState, setVoiceState] = useState<VoicePlaybackState>({
     status: 'idle',
     source: 'none',
@@ -197,6 +201,18 @@ export default function PhoneSimulator() {
       voiceControllerRef.current?.stop();
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (highContrast) {
+      document.documentElement.dataset.highContrast = 'true';
+    } else {
+      delete document.documentElement.dataset.highContrast;
+    }
+    return () => {
+      delete document.documentElement.dataset.highContrast;
+    };
+  }, [highContrast]);
 
   const startUssdSession = async () => {
     const sessionId = createSessionId();
@@ -425,13 +441,23 @@ export default function PhoneSimulator() {
       onKeyDown={handleHardwareKeyDown}
       className="flex flex-col lg:flex-row items-center justify-center gap-8 p-4 max-w-5xl mx-auto"
     >
-      <div className="w-[310px] max-w-full bg-[#1E293B] rounded-[42px] p-4 shadow-2xl border-4 border-[#334155] relative">
+      <div
+        className={`w-[310px] max-w-full rounded-[42px] p-4 shadow-2xl border-4 relative ${
+          highContrast
+            ? 'bg-[#0F172A] border-[#FAFBF9] ring-2 ring-[#0F172A]'
+            : 'bg-[#1E293B] border-[#334155]'
+        }`}
+      >
         <div className="flex justify-center mb-3" aria-hidden="true">
-          <div className="w-12 h-1.5 bg-[#475569] rounded-full" />
+          <div className={`w-12 h-1.5 rounded-full ${highContrast ? 'bg-[#FAFBF9]' : 'bg-[#475569]'}`} />
         </div>
 
         <div
-          className="bg-[#8FA882] border-4 border-[#0F172A] rounded-xl p-3 min-h-[175px] max-h-[220px] overflow-y-auto font-mono text-[#0F172A] shadow-inner text-xs leading-relaxed flex flex-col justify-between"
+          className={`border-4 rounded-xl p-3 min-h-[175px] max-h-[220px] overflow-y-auto font-mono shadow-inner text-xs leading-relaxed flex flex-col justify-between ${
+            highContrast
+              ? 'bg-[#FAFBF9] border-[#0F172A] text-[#0F172A]'
+              : 'bg-[#8FA882] border-[#0F172A] text-[#0F172A]'
+          }`}
           role="status"
           aria-live="polite"
           aria-atomic="true"
@@ -469,7 +495,11 @@ export default function PhoneSimulator() {
                   <button
                     type="submit"
                     disabled={!inputVal.trim() || ussd.status === 'connecting'}
-                    className="bg-[#0F172A] text-[#8FA882] px-3 py-2 rounded text-[10px] font-bold uppercase min-h-10 disabled:opacity-50"
+                    className={`px-3 py-2 rounded text-[10px] font-bold uppercase min-h-12 min-w-12 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+                      highContrast
+                        ? 'bg-[#0F172A] text-[#FAFBF9]'
+                        : 'bg-[#0F172A] text-[#8FA882]'
+                    }`}
                   >
                     {ussd.status === 'error' ? 'Retry' : 'Send'}
                   </button>
@@ -536,7 +566,11 @@ export default function PhoneSimulator() {
             onClick={handleCall}
             aria-label="Call or start the dialled service"
             title="Call / Start service"
-            className="bg-[#008751] hover:bg-[#0A5A38] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12"
+            className={`p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+              highContrast
+                ? 'bg-[#FAFBF9] text-[#0F172A] border-2 border-[#FAFBF9]'
+                : 'bg-[#008751] hover:bg-[#0A5A38] text-white'
+            }`}
           >
             <Phone className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -544,7 +578,11 @@ export default function PhoneSimulator() {
             type="button"
             onClick={handleClear}
             aria-label="Clear the last entered digit"
-            className="bg-[#334155] hover:bg-[#475569] text-white p-2.5 rounded-lg font-bold text-xs shadow flex items-center justify-center min-h-12"
+            className={`p-2.5 rounded-lg font-bold text-xs shadow flex items-center justify-center min-h-12 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+              highContrast
+                ? 'bg-[#0F172A] text-[#FAFBF9] border-2 border-[#FAFBF9]'
+                : 'bg-[#334155] hover:bg-[#475569] text-white'
+            }`}
           >
             CLEAR
           </button>
@@ -553,7 +591,11 @@ export default function PhoneSimulator() {
             onClick={handleEndCall}
             aria-label="End call or close USSD session"
             title="End Call / Close Session"
-            className="bg-[#DC2626] hover:bg-[#B91C1C] text-white p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12"
+            className={`p-2.5 rounded-lg flex items-center justify-center font-bold text-xs shadow min-h-12 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+              highContrast
+                ? 'bg-[#FAFBF9] text-[#0F172A] border-2 border-[#FAFBF9]'
+                : 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
+            }`}
           >
             <PhoneOff className="w-5 h-5" aria-hidden="true" />
           </button>
@@ -571,27 +613,69 @@ export default function PhoneSimulator() {
               key={key}
               onClick={() => handleKeyPress(key)}
               aria-label={`Key ${key}`}
-              className="bg-[#334155] hover:bg-[#475569] active:bg-[#64748B] text-white py-2 px-1 rounded-lg text-center shadow transition-colors min-h-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              className={`py-2 px-1 rounded-lg text-center shadow transition-colors motion-reduce:transition-none min-h-12 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                highContrast
+                  ? 'bg-[#0F172A] text-[#FAFBF9] border-2 border-[#FAFBF9] hover:bg-[#FAFBF9] hover:text-[#0F172A]'
+                  : 'bg-[#334155] hover:bg-[#475569] active:bg-[#64748B] text-white'
+              }`}
             >
               <span className="block font-bold text-sm leading-none">{key}</span>
-              <span className="block text-[8px] text-gray-300 tracking-tighter mt-1">{sub}</span>
+              <span className={`block text-[8px] tracking-tighter mt-1 ${highContrast ? 'text-current' : 'text-gray-300'}`}>{sub}</span>
             </button>
           ))}
         </div>
       </div>
 
-      <div className="flex-1 max-w-md bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
-        <div className="flex items-center gap-2 mb-3 flex-wrap">
-          <span className="bg-[#DCFCE7] text-[#008751] font-bold text-xs px-2.5 py-1 rounded-full uppercase tracking-wider">
-            Backend-connected USSD
-          </span>
-          <span className="bg-[#FEF3C7] text-[#92400E] font-bold text-xs px-2.5 py-1 rounded-full">
-            Live API response
-          </span>
+      <div
+        className={`flex-1 max-w-md p-6 rounded-2xl border-2 shadow-sm transition-colors motion-reduce:transition-none ${
+          highContrast
+            ? 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A]'
+            : 'bg-white text-[#0F172A] border-gray-200'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2 mb-3 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span
+              className={`font-bold text-xs px-2.5 py-1 rounded-full uppercase tracking-wider ${
+                highContrast
+                  ? 'bg-[#0F172A] text-[#FAFBF9]'
+                  : 'bg-[#DCFCE7] text-[#008751]'
+              }`}
+            >
+              Backend-connected USSD
+            </span>
+            <span
+              className={`font-bold text-xs px-2.5 py-1 rounded-full ${
+                highContrast
+                  ? 'border-2 border-[#0F172A] text-[#0F172A]'
+                  : 'bg-[#FEF3C7] text-[#92400E]'
+              }`}
+            >
+              Live API response
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setHighContrast((previous) => !previous)}
+            {...getHighContrastToggleAttributes(highContrast)}
+            className={`min-h-12 min-w-12 px-3 rounded-xl border-2 text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors motion-reduce:transition-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              highContrast
+                ? 'bg-[#0F172A] text-[#FAFBF9] border-[#0F172A]'
+                : 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A] hover:bg-gray-100'
+            }`}
+          >
+            <Contrast className="w-4 h-4" aria-hidden="true" />
+            {highContrast ? 'High Contrast: ON' : 'High Contrast'}
+          </button>
         </div>
 
-        <h3 className="text-xl font-extrabold text-[#0F172A] mb-2">Test the Feature-Phone Experience</h3>
-        <p className="text-xs text-[#475569] mb-4 leading-relaxed">
+        <span className="sr-only" role="status" aria-live="polite">
+          {highContrast ? 'High-contrast mode enabled' : 'Standard theme active'}
+        </span>
+
+        <h3 className="text-xl font-extrabold mb-2">Test the Feature-Phone Experience</h3>
+        <p className={`text-xs mb-4 leading-relaxed ${highContrast ? 'text-[#0F172A]' : 'text-[#475569]'}`}>
           The USSD menus are supplied by the VoterVoice backend. Enter a menu choice on the keypad and send it to continue the session.
         </p>
 
@@ -599,37 +683,77 @@ export default function PhoneSimulator() {
           <button
             type="button"
             onClick={launchUssd}
-            className="w-full text-left bg-[#F1F5F9] hover:bg-[#E2E8F0] p-3 rounded-xl border border-gray-200 flex items-center justify-between gap-3 transition-colors min-h-14"
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              highContrast
+                ? 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A] hover:bg-[#0F172A] hover:text-[#FAFBF9]'
+                : 'bg-[#F1F5F9] hover:bg-[#E2E8F0] border-gray-200 text-[#0F172A]'
+            }`}
           >
             <span>
-              <span className="block text-xs font-bold text-[#0F172A]">Dial {SERVICE_CODE}</span>
-              <span className="block text-[11px] text-[#64748B]">Start a real backend USSD session</span>
+              <span className="block text-xs font-bold">Dial {SERVICE_CODE}</span>
+              <span className={`block text-[11px] ${highContrast ? 'text-current' : 'text-[#64748B]'}`}>Start a real backend USSD session</span>
             </span>
-            <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Launch →</span>
+            <span className={`text-xs font-bold whitespace-nowrap ${highContrast ? 'text-current' : 'text-[#008751]'}`}>Launch →</span>
           </button>
 
           <button
             type="button"
             onClick={launchVoice}
-            className="w-full text-left bg-[#F0FDF4] hover:bg-[#DCFCE7] p-3 rounded-xl border border-[#86EFAC] flex items-center justify-between gap-3 transition-colors min-h-14"
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              highContrast
+                ? 'bg-[#FAFBF9] text-[#0F172A] border-[#0F172A] hover:bg-[#0F172A] hover:text-[#FAFBF9]'
+                : 'bg-[#F0FDF4] hover:bg-[#DCFCE7] border-[#86EFAC] text-[#0A5A38]'
+            }`}
           >
             <span>
-              <span className="block text-xs font-bold text-[#0A5A38]">Dial 0800 Toll-Free Audio</span>
-              <span className="block text-[11px] text-[#15803D]">Plays /audio/ prompts with Web Speech fallback</span>
+              <span className="block text-xs font-bold">Dial 0800 Toll-Free Audio</span>
+              <span className={`block text-[11px] ${highContrast ? 'text-current' : 'text-[#15803D]'}`}>Plays /audio/ prompts with Web Speech fallback</span>
             </span>
-            <span className="text-xs font-bold text-[#008751] whitespace-nowrap">Call →</span>
+            <span className={`text-xs font-bold whitespace-nowrap ${highContrast ? 'text-current' : 'text-[#008751]'}`}>Call →</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setPwdModalOpen(true)}
+            aria-label="Open Digital Form EC30PWD visual voting guidance"
+            className={`w-full text-left p-3 rounded-xl border-2 flex items-center justify-between gap-3 transition-colors motion-reduce:transition-none min-h-14 min-w-12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0F172A] ${
+              highContrast
+                ? 'bg-[#0F172A] text-[#FAFBF9] border-[#0F172A]'
+                : 'bg-[#EFF6FF] hover:bg-[#DBEAFE] border-[#93C5FD] text-[#0F172A]'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Eye className={`w-4 h-4 shrink-0 ${highContrast ? 'text-[#FAFBF9]' : 'text-[#0369A1]'}`} aria-hidden="true" />
+              <span>
+                <span className="block text-xs font-bold">Open EC30PWD Visual Guide</span>
+                <span className={`block text-[11px] ${highContrast ? 'text-[#FAFBF9]' : 'text-[#334155]'}`}>5-step visual guide for Deaf &amp; PWD voters</span>
+              </span>
+            </span>
+            <span className={`text-xs font-bold whitespace-nowrap ${highContrast ? 'text-[#FAFBF9]' : 'text-[#0369A1]'}`}>Open →</span>
           </button>
         </div>
 
-        <div className="bg-[#FAFBF9] border border-gray-200 rounded-xl p-3 text-xs space-y-1.5 text-[#334155]">
+        <div
+          className={`border-2 rounded-xl p-3 text-xs space-y-1.5 ${
+            highContrast
+              ? 'bg-[#FAFBF9] border-[#0F172A] text-[#0F172A]'
+              : 'bg-[#FAFBF9] border-gray-200 text-[#334155]'
+          }`}
+        >
           <div className="font-bold text-[#0F172A] flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-[#008751]" aria-hidden="true" />
+            <ShieldCheck className={`w-4 h-4 ${highContrast ? 'text-[#0F172A]' : 'text-[#008751]'}`} aria-hidden="true" />
             Simulator controls
           </div>
           <p>Use the on-screen buttons or your keyboard. Press Enter or # to send a menu choice, Backspace to clear, and Escape to end the session.</p>
-          <p className="text-[11px] text-[#64748B]">The browser sends a synthetic phone number for this demo, not a real caller number.</p>
+          <p className={`text-[11px] ${highContrast ? 'text-[#0F172A]' : 'text-[#64748B]'}`}>The browser sends a synthetic phone number for this demo, not a real caller number.</p>
         </div>
       </div>
+
+      <EC30PWDGuidanceModal
+        isOpen={pwdModalOpen}
+        onClose={() => setPwdModalOpen(false)}
+        highContrast={highContrast}
+      />
     </section>
   );
 }
