@@ -103,7 +103,7 @@ async function postUssdRequest(sessionId: string, text: string): Promise<string>
       text,
     });
 
-    const response = await fetch(`${backendBaseUrl}/api/ussd`, {
+    const response = await fetch(`${backendBaseUrl}/api/simulator/ussd`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
