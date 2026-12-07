@@ -24,19 +24,23 @@ votervoice-naija/
 ├── backend/                                        # FastAPI Telephony & Grounded Retrieval Service
 │   ├── data/
 │   │   └── voter_info_faq_multilingual.csv         # Curated multilingual electoral FAQ corpus
-│   ├── tests/                                      # Pytest contract, privacy, session & guardrail suites
-│   ├── main.py                                     # Unified FastAPI app (/api/ussd, /api/query, /api/intents)
+│   ├── tests/                                      # Pytest contract, privacy, session, IVR & guardrail suites
+│   ├── main.py                                     # Unified FastAPI app (/api/ussd, /api/simulator/ussd, /api/query, /api/intents)
+│   ├── Dockerfile
 │   ├── .env.example
-│   └── requirements.txt
+│   ├── requirements.txt
+│   └── requirements-dev.txt
 ├── frontend/                                       # Next.js 14 + Tailwind CSS (v4) Web Simulator
 │   ├── src/
 │   │   ├── app/                                    # App Router (Home & Layout)
 │   │   └── components/
-│   │       └── PhoneSimulator.tsx                  # 2G Feature Phone Interactive Emulator
+│   │       ├── PhoneSimulator.tsx                  # 2G Feature Phone Interactive Emulator
+│   │       └── voiceAudioEngine.ts                 # Multilingual IVR / Web Audio guidance engine
 │   ├── package.json
 │   ├── postcss.config.mjs
 │   └── tsconfig.json
 ├── docker-compose.yml                              # Full-stack container orchestration
+├── render.yaml                                     # Render backend deployment blueprint
 ├── vercel.json                                     # Root configuration for Vercel deployment
 └── .gitignore
 ```
@@ -78,7 +82,7 @@ uvicorn backend.main:app --reload --port 8000
 
 ## 👥 Team Zeniva — Roles & Responsibilities
 
-* **Adeyemi Olusola (Product Manager & Lead AI/Speech Systems Engineer):** Overall product architecture, CPU multilingual intent retrieval pipeline (`paraphrase-multilingual-MiniLM-L12-v2` / offline cosine-similarity guardrail for English, Nigerian Pidgin, and Hausa), and vector grounding on the *Electoral Act 2026* with anti-hallucination guardrails.
+* **Adeyemi Olusola (Product Manager & Lead AI/Speech Systems Engineer):** Overall product architecture, multilingual intent retrieval pipeline (`sparse_token_char4_cosine` cosine-similarity guardrail for English, Nigerian Pidgin, and Hausa), and vector grounding on the *Electoral Act 2026* with anti-hallucination guardrails.
 * **Olalekan Olatunbosun (Telephony, USSD & Backend Engineer):** Real-time telecom infrastructure, Africa's Talking USSD & voice callback webhooks, Redis session caching for stateful multi-turn sessions, NDPA 2023 privacy hashing, and FastAPI service integration.
 * **Martha Onweye / Charlse Locho (Accessibility UI/UX & Web Simulator Engineer):** Next.js 14 web application, interactive on-screen 2G feature-phone emulator, WCAG 2.1 AA design standards, and PWD suite (digital Form EC30PWD).
 * **Richard Obodo (Civic Research, Content Translation & Demo Lead):** Ground-truth INEC legal research, native translation quality auditing (English, Nigerian Pidgin, Hausa; Yoruba/Igbo dataset curation), ballot-protection testing, and producing the mandatory 2-minute demonstration video.

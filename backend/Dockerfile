@@ -29,9 +29,9 @@ USER appuser
 # Expose Uvicorn port
 EXPOSE 8000
 
-# Docker healthcheck endpoint
+# Docker healthcheck endpoint (honors dynamic PORT on Render or defaults to 8000)
 HEALTHCHECK --interval=10s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD sh -c "curl -f http://127.0.0.1:${PORT:-8000}/health || exit 1"
 
-# Start FastAPI application with Uvicorn
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+# Start FastAPI application with Uvicorn (honors Render's injected $PORT)
+CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]
