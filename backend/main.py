@@ -480,7 +480,6 @@ def read_root():
         "legal_base": "Electoral Act 2026 & INEC Regulations",
         "scorer": SCORER_NAME,
         "similarity_threshold": SIMILARITY_THRESHOLD,
-        "supported_channels": ["USSD (*384*24#)", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "supported_channels": [f"USSD ({AT_USSD_CODE})", "IVR Voice (0800-VOTE-NG)", "Web Simulator"],
         "languages": ["en", "pcm", "ha", "yo", "ig"],
     }
@@ -517,6 +516,15 @@ USSD_RESPONSES = {
     ("3", "3"): "END BVAS tilas ne. Idan ya lalace ba a canza shi a sa'o'i 24 ba, za a sake zabe. [Sec 47]",
     ("3", "4"): "END Masu bukata ta musamman suna da fifiko, takardar Braille EC30E da mataimaki. [Sec 54]",
 }
+
+ROOT_MENU = (
+    "CON Welcome to VoterVoice Naija\n"
+    "1. English\n"
+    "2. Pidgin\n"
+    "3. Hausa"
+)
+INVALID_LANG_PROMPT = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
+INVALID_TOPIC_PROMPT = "CON Invalid option. Please select 1, 2, 3, or 4:"
 
 TOPIC_MENUS = {
     "1": (
@@ -596,12 +604,7 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                 "input_text": text,
                 "service_code": serviceCode,
             })
-            response = (
-                "CON Welcome to VoterVoice Naija\n"
-                "1. English\n"
-                "2. Pidgin\n"
-                "3. Hausa"
-            )
+            response = ROOT_MENU
         else:
             state = _resolve_from_cumulative_path(parts, stored_lang)
             validated_lang = state["lang"]
@@ -615,7 +618,7 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                     "input_text": text,
                     "service_code": serviceCode,
                 })
-                response = "CON Invalid choice. Select language:\n1. English\n2. Pidgin\n3. Hausa"
+                response = INVALID_LANG_PROMPT
 
             elif state["just_selected_lang"] == "1":
                 session_manager.save_session(sessionId, {
@@ -648,11 +651,13 @@ def handle_ussd_session(sessionId: Optional[str], serviceCode: str, phoneNumber:
                         "input_text": text,
                         "service_code": serviceCode,
                     })
-                    response = "CON Invalid option. Please select 1, 2, 3, or 4:"
+                    response = INVALID_TOPIC_PROMPT
 
-        # Strictly certify GSM-7 encoding and <= 160 septet limit
-        assert is_gsm7(response), f"GSM-7 encoding violation in response: {response!r}"
-        assert gsm7_length(response) <= 160, f"GSM violation: response exceeded 160 septets ({gsm7_length(response)})"
+        # Strictly certify GSM-7 encoding and <= 160 septet limit (not stripped under python -O)
+        if not is_gsm7(response):
+            raise ValueError(f"GSM-7 encoding violation in response: {response!r}")
+        if gsm7_length(response) > 160:
+            raise ValueError(f"GSM violation: response exceeded 160 septets ({gsm7_length(response)})")
 
         return PlainTextResponse(content=response, status_code=200)
 

@@ -18,6 +18,9 @@ from backend.main import (
     gsm7_length,
     USSD_RESPONSES,
     TOPIC_MENUS,
+    ROOT_MENU,
+    INVALID_LANG_PROMPT,
+    INVALID_TOPIC_PROMPT,
     NDPA2023LogFilter,
 )
 
@@ -212,10 +215,17 @@ def test_expired_redis_session_path_replay_recovery():
 
 
 def test_gsm7_encoding_and_160_septet_strict_bounds_on_all_responses():
-    """Verify every static and dynamic USSD message uses strictly GSM-7 chars and <= 160 septets."""
-    for key, text in TOPIC_MENUS.items():
-        assert is_gsm7(text), f"Topic menu {key} contains non-GSM-7 characters: {text!r}"
-        assert gsm7_length(text) <= 160, f"Topic menu {key} exceeded 160 septets: {gsm7_length(text)}"
+    """Verify every menu string, invalid prompt, and terminal USSD response uses GSM-7 and <= 160 septets."""
+    all_menus = {
+        "ROOT_MENU": ROOT_MENU,
+        "INVALID_LANG_PROMPT": INVALID_LANG_PROMPT,
+        "INVALID_TOPIC_PROMPT": INVALID_TOPIC_PROMPT,
+        **{f"TOPIC_MENU_{k}": v for k, v in TOPIC_MENUS.items()},
+    }
+    for name, text in all_menus.items():
+        assert text.startswith("CON "), f"Menu {name} must start with 'CON '"
+        assert is_gsm7(text), f"Menu {name} contains non-GSM-7 characters: {text!r}"
+        assert gsm7_length(text) <= 160, f"Menu {name} exceeded 160 septets: {gsm7_length(text)}"
 
     for key, text in USSD_RESPONSES.items():
         assert is_gsm7(text), f"Response {key} contains non-GSM-7 characters: {text!r}"
@@ -261,16 +271,51 @@ def test_proxy_aware_rate_limiter_per_session_shared_wifi():
     assert res_judge_b.text.startswith("CON Welcome")
 
 
-def test_proxy_ip_header_override():
-    """Verify PROXY_IP_HEADER (e.g. CF-Connecting-IP) is respected when configured."""
-    with patch.object(main, "PROXY_IP_HEADER", "CF-Connecting-IP"):
-        res = client.post(
+def test_proxy_ip_header_and_two_hop_render_xff_spoof_resistance():
+    """
+    Verify Render's 2-proxy chain (Cloudflare -> Render router) cannot be bypassed by
+    spoofed leftmost X-Forwarded-For values, both via True-Client-IP and TRUSTED_PROXY_HOPS=2.
+    """
+    # 1. With TRUSTED_PROXY_HOPS=2 (Cloudflare + Render internal router), ips[-2] is the real client IP
+    real_ip = "203.0.113.55"
+    cf_edge_ip = "108.162.192.10"
+    with patch.object(main, "PROXY_IP_HEADER", ""), patch.object(main, "TRUSTED_PROXY_HOPS", 2):
+        for i in range(30):
+            res = client.post(
+                "/api/simulator/ussd",
+                json={"sessionId": "render-2hop-sess", "text": ""},
+                headers={"X-Forwarded-For": f"198.51.100.{i}, {real_ip}, {cf_edge_ip}"},
+            )
+            assert res.status_code == 200
+            assert res.text.startswith("CON Welcome")
+
+        # 31st request with a fresh spoofed leftmost IP -> STILL throttled on real_ip
+        res_throttled = client.post(
             "/api/simulator/ussd",
-            json={"sessionId": "cf-sess-1", "text": ""},
-            headers={"CF-Connecting-IP": "203.0.113.77", "X-Forwarded-For": "1.2.3.4"},
+            json={"sessionId": "render-2hop-sess", "text": ""},
+            headers={"X-Forwarded-For": f"192.0.2.250, {real_ip}, {cf_edge_ip}"},
         )
-        assert res.status_code == 200
-        assert res.text.startswith("CON Welcome")
+        assert res_throttled.status_code == 200
+        assert "rate limit exceeded" in res_throttled.text.lower()
+
+    # 2. With PROXY_IP_HEADER="True-Client-IP" (Render default in render.yaml), XFF spoofing is ignored
+    with patch.object(main, "PROXY_IP_HEADER", "True-Client-IP"):
+        for i in range(30):
+            res = client.post(
+                "/api/simulator/ussd",
+                json={"sessionId": "true-client-sess", "text": ""},
+                headers={"True-Client-IP": "203.0.113.77", "X-Forwarded-For": f"1.2.3.{i}"},
+            )
+            assert res.status_code == 200
+            assert res.text.startswith("CON Welcome")
+
+        res_throttled_tc = client.post(
+            "/api/simulator/ussd",
+            json={"sessionId": "true-client-sess", "text": ""},
+            headers={"True-Client-IP": "203.0.113.77", "X-Forwarded-For": "9.9.9.9"},
+        )
+        assert res_throttled_tc.status_code == 200
+        assert "rate limit exceeded" in res_throttled_tc.text.lower()
 
 
 def test_safe_end_fallback_and_configurable_ussd_code():
