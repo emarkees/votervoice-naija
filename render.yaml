@@ -37,6 +37,6 @@ services:
       - key: PROXY_IP_HEADER
         value: True-Client-IP
       - key: TRUSTED_PROXY_HOPS
-        value: "1"
+        value: "2"
       - key: CORS_ORIGINS
         value: https://votervoice-naija.vercel.app,http://localhost:3000,http://127.0.0.1:3000
