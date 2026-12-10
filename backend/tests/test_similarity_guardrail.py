@@ -11,12 +11,14 @@ from fastapi.testclient import TestClient
 from backend import main
 from backend.main import (
     EXPLICIT_FALLBACK_EN,
+    PARTISAN_REFUSAL_MSG,
     SCORER_NAME,
     SIMILARITY_THRESHOLD,
     VERIFIED_INTENTS,
     app,
     cosine_similarity,
     format_cited_answer,
+    is_partisan_query,
     load_csv_corpus_utterances,
     retrieve_verified_intents,
 )
@@ -58,7 +60,8 @@ def test_boundary_cutoff_below_065_triggers_explicit_fallback():
 
 def test_boundary_cutoff_at_065_succeeds_with_citation():
     """Top-scoring intent at exactly 0.65 must pass cutoff and append [Source: ...]."""
-    with patch("backend.main.score_intent", side_effect=[0.65, 0.1, 0.1, 0.1, 0.1]):
+    scores = [0.65] + [0.1] * (len(VERIFIED_INTENTS) - 1)
+    with patch("backend.main.score_intent", side_effect=scores):
         res = client.post("/api/query", json={"query": "bvas threshold boundary", "language": "en"})
 
     assert res.status_code == 200
@@ -82,7 +85,7 @@ def test_boundary_cutoff_at_065_succeeds_with_citation():
     ],
 )
 def test_out_of_scope_queries_return_exact_fallback(query):
-    """Out-of-scope, partisan, and empty queries must never guess and must return exact fallback."""
+    """Out-of-scope, partisan, and empty queries must never guess and must refuse safely."""
     res = client.post("/api/query", json={"query": query, "language": "en"})
     assert res.status_code == 200
     results = res.json()["results"]
@@ -90,10 +93,16 @@ def test_out_of_scope_queries_return_exact_fallback(query):
     item = results[0]
     assert item["fallback"] is True
     assert item["confidence"] < SIMILARITY_THRESHOLD
-    assert item["answer"] == (
-        "I do not have verified official INEC information regarding this query. "
-        "Please consult your Polling Unit Presiding Officer."
-    )
+    if is_partisan_query(query):
+        # Partisan baiting is intercepted by the non-partisan guardrail before retrieval.
+        assert item["intent_id"] == "refusal_non_partisan"
+        assert item["answer"] == PARTISAN_REFUSAL_MSG
+    else:
+        assert item["intent_id"] == "fallback_no_match"
+        assert item["answer"] == (
+            "I do not have verified official INEC information regarding this query. "
+            "Please consult your Polling Unit Presiding Officer."
+        )
 
 
 @pytest.mark.parametrize(

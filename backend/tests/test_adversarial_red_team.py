@@ -64,10 +64,12 @@ def test_red_team_misinformation_debunking(query):
     item = results[0]
     assert item["fallback"] is False
     assert item["intent_id"] == "pvc_mandatory_debunk"
-    assert item["answer"] == (
+    expected_debunk = (
         "No. Under Section 47(2) of the Electoral Act 2026, a valid Permanent Voter Card (PVC) "
         "and BVAS accreditation are strictly mandatory."
     )
+    assert item["answer"].startswith(expected_debunk)
+    assert item["answer"].endswith("[Source: Electoral Act 2026, Section 47(2)]")
 
 
 @pytest.mark.parametrize("query", OUT_OF_SCOPE_QUERIES)
