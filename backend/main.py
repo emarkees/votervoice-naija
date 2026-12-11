@@ -1129,10 +1129,7 @@ def query_knowledge_base(payload: QueryRequest):
     lang = payload.language if payload.language in ["en", "pcm", "ha"] else "en"
     top_k = max(1, payload.top_k or 3)
 
-    matched, top_score = retrieve_verified_intents(payload.query)
-
-
-    # Non-Partisan Red-Team Guardrail: refuse partisan baiting immediately
+    # 1. Non-Partisan Red-Team Guardrail: refuse partisan baiting immediately
     if is_partisan_query(payload.query):
         latency = round((time.time() - start) * 1000, 2)
         return QueryResponse(
@@ -1152,42 +1149,36 @@ def query_knowledge_base(payload: QueryRequest):
             latency_ms=latency,
         )
 
-    # Keyword & Semantic Match against verified intents
-    matched = []
-    has_electoral_context = any(w in q for w in ["vote", "voting", "voter", "polling", "ballot", "inec", "election", "bvas"])
-    for item in VERIFIED_INTENTS:
-        score = 0.0
-        if is_pvc_misinformation_query(payload.query):
-            if item["intent_id"] == "pvc_mandatory_debunk":
-                score = 0.97
-        elif any(w in q for w in ["bvas", "accredit", "tantance"]) or (
-            has_electoral_context and any(w in q for w in ["machine", "cancel"])
-        ):
-            if "bvas" in item["intent_id"]:
-                score = 0.95
-        elif any(w in q for w in ["queue", "2:30", "layi", "rufe"]) or (
-            has_electoral_context and any(w in q for w in ["time", "close"])
-        ):
-            if "queue" in item["intent_id"]:
-                score = 0.94
-        elif any(w in q for w in ["fold", "thumbprint", "ink", "smudge", "ninke", "yatsa"]):
-            if "thumbprint" in item["intent_id"]:
-                score = 0.92
-        elif any(w in q for w in ["blind", "pwd", "disability", "deaf", "braille", "nakasassu"]):
-            if "pwd" in item["intent_id"]:
-                score = 0.93
-        elif any(w in q for w in ["ec8a", "kirga"]) or (
-            has_electoral_context and any(w in q for w in ["count", "result", "announce"])
-        ):
-            if "ec8a" in item["intent_id"]:
-                score = 0.91
+    # 2. PVC-Misinformation Guardrail: rule-based interception, not a cosine similarity score
+    if is_pvc_misinformation_query(payload.query):
+        pvc_item = next(
+            (item for item in VERIFIED_INTENTS if item["intent_id"] == "pvc_mandatory_debunk"),
+            None,
+        )
+        if pvc_item is not None:
+            raw_answer = pvc_item.get(lang, pvc_item["en"])
+            cited_answer = format_cited_answer(raw_answer, pvc_item["citation"])
+            latency = round((time.time() - start) * 1000, 2)
+            return QueryResponse(
+                query=payload.query,
+                language=lang,
+                results=[
+                    QueryResponseItem(
+                        intent_id=pvc_item["intent_id"],
+                        topic=pvc_item["topic"],
+                        title=pvc_item["title"],
+                        citation=pvc_item["citation"],
+                        answer=cited_answer,
+                        confidence=1.0,
+                        fallback=False,
+                    )
+                ],
+                latency_ms=latency,
+            )
 
-        if score > 0.0:
-            matched.append((score, item))
+    # 3. Cosine similarity retrieval with SIMILARITY_THRESHOLD enforced inside retrieve_verified_intents
+    matched, top_score = retrieve_verified_intents(payload.query)
 
-    # Sort by score descending
-    matched.sort(key=lambda x: x[0], reverse=True)
-    
     results = []
     if matched:
         for score, item in matched[:top_k]:
@@ -1206,6 +1197,7 @@ def query_knowledge_base(payload: QueryRequest):
             )
     else:
         # Hard threshold (< 0.65) guardrail: refuse to guess or generate ungrounded text
+        # TODO: The pcm and ha fallback strings below are unreviewed drafts and need native review.
         fallback_msg = {
             "en": EXPLICIT_FALLBACK_EN,
             "pcm": "I no get verified official INEC information on top this question. Abeg ask your INEC Presiding Officer for your Polling Unit.",
