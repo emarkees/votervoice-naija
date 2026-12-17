@@ -568,7 +568,7 @@ TOPIC_MENUS = {
         "CON 1. Dokokin Zabe\n"
         "2. Layin 2:30pm\n"
         "3. Dokar BVAS 24hr\n"
-        "4. Masu Buqata Ta Musamman"
+        "4. Masu Bukata Ta Musamman"
     ),
 }
 

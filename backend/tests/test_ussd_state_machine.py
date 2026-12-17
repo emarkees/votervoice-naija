@@ -74,3 +74,13 @@ def test_invalid_choices_prompt_gracefully():
     assert res_topic.text.startswith("CON ")
     assert is_gsm7(res_topic.text)
     assert gsm7_length(res_topic.text) <= 160
+
+
+def test_hausa_menu_uses_bukata_spelling():
+    """Hausa topic menu must use 'Masu Bukata Ta Musamman' and stay GSM-7 <= 160 septets."""
+    res = client.post("/api/ussd", data={"text": "3"})
+    assert res.status_code == 200
+    assert "4. Masu Bukata Ta Musamman" in res.text
+    assert "Buqata" not in res.text
+    assert is_gsm7(res.text)
+    assert gsm7_length(res.text) <= 160

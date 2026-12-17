@@ -13,7 +13,7 @@
 
 | Numeric Claim | Source File / Output | Command |
 |---|---|---|
-| `92 passed, 1 skipped` (`0` failures) | `~/vv-work/integration` test run | `/home/richie/vv-develop/.venv/bin/pytest -o pythonpath=/home/richie/vv-work/integration /home/richie/vv-work/integration/backend/tests -q -rs` |
+| `93 passed, 1 skipped` (`0` failures) | `~/vv-work/final` test run (`d771712`) | `/home/richie/vv-develop/.venv/bin/pytest -o pythonpath=/home/richie/vv-work/final /home/richie/vv-work/final/backend/tests -q -rs` |
 | `0` known backend CVEs | `backend/requirements.txt` | `/home/richie/vv-develop/.venv/bin/pip-audit -r /home/richie/vv-work/integration/backend/requirements.txt` |
 | `19/19` USSD/simulator contract checks pass (`<= 160` GSM-7 septets) | `check_contract.py` | `/home/richie/vv-develop/.venv/bin/python /home/richie/votervoice-eval-tools/check_contract.py --base-url http://127.0.0.1:8000 --secret throwaway-local-secret-123 --unset-url http://127.0.0.1:8001` |
 | LOO `0.50`: `in_scope` top-1 `53.3%` (`en` `73%`, `pcm` `73%`, `ha` `13%`), `wrong=0.0%`, `false_fb=46.7%`, `nm_fa=5.0%`, `ur_fa=0.0%`, `fa_all=3.3%` | `~/votervoice-eval/calibration.csv` | `/home/richie/vv-develop/.venv/bin/python /home/richie/votervoice-eval-tools/calibrate_threshold.py --before-repo "" --repo /home/richie/vv-work/integration --csv /home/richie/votervoice-eval/calibration.csv` |
@@ -21,10 +21,10 @@
 | Frontend tests: `33 passed, 0 failed` (`5` suites); `next build` exit `0` | `fix/frontend-review-items` (`55755e9`) | `node --test /tmp/vv-fe-tests/components/*.test.js` & `npm run build` (Node 20) |
 | `final_test.csv` | `~/votervoice-private/final_test.csv` | **NOT YET MEASURED** |
 
-## 1. `pytest backend/tests -q -rs` (`H1c`)
+## 1. `pytest backend/tests -q -rs` (`release/final`)
 ```text
-SKIPPED [1] ../../vv-work/integration/backend/tests/test_redis_session.py:73: Live Redis daemon not connected (running in fallback mode)
-92 passed, 1 skipped, 1 warning in 7.26s
+SKIPPED [1] ../../vv-work/final/backend/tests/test_redis_session.py:73: Live Redis daemon not connected (running in fallback mode)
+93 passed, 1 skipped, 1 warning in 7.07s
 ```
 
 ## 2. `score_eval.py` on `calibration.csv` (`SIMILARITY_THRESHOLD=0.50`, live `/api/query`)

@@ -28,6 +28,7 @@
 - **USSD vs `/api/query`:** USSD answers come from static GSM-7 menu strings (`<= 160` septets), not cosine retrieval.
 - **Sandbox only:** No live INEC integration, no live `*384*24#` carrier shortcode, and no live `0800` toll-free carrier line.
 - **Hosting:** Render free-tier web service sleeps after 15 minutes of inactivity; free Key Value is ephemeral.
+- **Frontend dependency advisories (`next@14.2.4`):** `npm audit --omit=dev` reports advisories on `next@14.2.4` (including Middleware Auth Bypass `GHSA-f82v-jwr5-mffw`, Image Optimization AVIF/SVG RCE `GHSA-2xp9-vwfh-vxw4` / `GHSA-2464-fhr4-w9xw`, Server Actions DoS/SSRF, and transitive `postcss` advisories). Code inspection (`git grep`) confirms this prototype does not use `middleware.ts`, `next/image` `remotePatterns`, Server Actions (`"use server"`), `rewrites`, or `beforeInteractive`, and renders as a static client app (`Route /`). Upgrading to `next@14.2.35` is tracked as a post-hackathon maintenance item (`npm install` workspace upgrade stalled locally).
 
 ## 5. Conditions for further testing
 - `TODO`: Legal wording sign-off in `approved_intents.csv` against the gazetted Electoral Act 2026.

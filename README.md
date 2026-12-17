@@ -84,8 +84,8 @@ uvicorn backend.main:app --reload --port 8000
 
 * **Adeyemi Olusola (Product Manager & Lead AI/Speech Systems Engineer):** Overall product architecture, multilingual intent retrieval pipeline (`sparse_token_char4_cosine` cosine-similarity guardrail for English, Nigerian Pidgin, and Hausa), and vector grounding on the *Electoral Act 2026* with anti-hallucination guardrails.
 * **Olalekan Olatunbosun (Telephony, USSD & Backend Engineer):** Real-time telecom infrastructure, Africa's Talking USSD & voice callback webhooks, Redis session caching for stateful multi-turn sessions, NDPA 2023 privacy hashing, and FastAPI service integration.
-* **Martha Onweye / Charlse Locho (Accessibility UI/UX & Web Simulator Engineer):** Next.js 14 web application, interactive on-screen 2G feature-phone emulator, WCAG 2.1 AA design standards, and PWD suite (digital Form EC30PWD).
-* **Richard Obodo (Civic Research, Content Translation & Demo Lead):** Ground-truth INEC legal research, native translation quality auditing (English, Nigerian Pidgin, Hausa; Yoruba/Igbo dataset curation), ballot-protection testing, and producing the mandatory 2-minute demonstration video.
+* **Martha Onweye / Charlse Locho (Accessibility UI/UX & Web Simulator Engineer):** Next.js 14 web application, interactive on-screen 2G feature-phone emulator, high-contrast &amp; 48px touch-target accessibility checks, and visual voting guidance modal (inspired by EC30 PWD).
+* **Richard Obodo (Civic Research, Quality Gate & Demo Lead):** Ground-truth INEC legal research, evaluation tooling, and quality-gate auditing (English, Nigerian Pidgin, Hausa; Yoruba/Igbo planned), ballot-protection testing, and producing the mandatory demonstration video.
 
 ---
 
@@ -97,4 +97,4 @@ For the complete technical blueprint, legal guardrails (**Electoral Act 2026, Se
 ---
 
 ## ⚖️ License
-Distributed under the [MIT License](LICENSE). Built for the #AI4Elections Hackathon organized by Rise Networks and partners.
+Distributed under the [MIT License](LICENSE). Built for the #AI4Elections Hackathon organized by Rise Networks and partners. Tooling and documentation were drafted with AI assistance and human-reviewed.
