@@ -2,18 +2,17 @@ import type { Metadata } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'VoterVoice Naija | Inclusive & Multilingual Civic Technology',
+  title: 'VoterVoice Naija | Multilingual Civic Information Prototype',
   description:
-    'Bridging Nigeria\'s democratic divide with zero data telephony (USSD & IVR), conversational speech AI in Hausa, Yoruba, Igbo & Pidgin, and PWD assistive tools.',
+    'Interactive USSD sandbox simulator and curated voter information prototype in English, Nigerian Pidgin, and Hausa, with PWD assistive guidance.',
   keywords: [
     'AI4Elections',
     'Nigeria Elections',
     'Civic Tech',
     'USSD',
-    'IVR',
+    'Sandbox Demo',
+    'English',
     'Hausa',
-    'Yoruba',
-    'Igbo',
     'Pidgin',
     'PWD Accessibility',
   ],

@@ -1,15 +1,18 @@
-version: '3.8'
-
 services:
-  # In-memory session store for telephony IVR/USSD multi-turn calls
+  # Ephemeral in-memory session store for telephony IVR/USSD multi-turn calls
+  # NDPA 2023 Compliance: Zero disk persistence (snapshots off, appendonly disabled)
+  # Network Isolation: Exposed strictly on internal compose network (no host port publishing)
   redis:
     image: redis:7-alpine
     container_name: votervoice-redis
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis_data:/data
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 3s
 
   # FastAPI AI & Telephony Backend Service
   backend:
@@ -19,18 +22,28 @@ services:
     container_name: votervoice-backend
     ports:
       - "8000:8000"
+    env_file:
+      - path: ./backend/.env
+        required: false
     environment:
       - REDIS_URL=redis://redis:6379/0
       - AT_USERNAME=${AT_USERNAME:-sandbox}
-      - AT_API_KEY=${AT_API_KEY:-sandbox_key}
-      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - AT_API_KEY=${AT_API_KEY:-}
+      - SIMILARITY_THRESHOLD=${SIMILARITY_THRESHOLD:-0.65}
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
     volumes:
       - ./backend:/app
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "python -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/health\")'"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
 
-  # Next.js Frontend & 2G Feature-Phone Simulator
+  # Next.js Frontend & 2G Feature-Phone Simulator (requires frontend/Dockerfile)
   frontend:
     build:
       context: ./frontend
@@ -46,7 +59,3 @@ services:
       - ./frontend:/app
       - /app/node_modules
     restart: unless-stopped
-
-volumes:
-  redis_data:
-

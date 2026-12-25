@@ -2,9 +2,13 @@
   "name": "votervoice-naija",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "prebuild": "node scripts/patch-magic-string.js",
+    "build": "node scripts/patch-magic-string.js && next build",
     "start": "next start",
     "lint": "next lint",
     "postinstall": "node scripts/patch-magic-string.js"

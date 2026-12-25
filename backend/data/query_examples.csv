@@ -1,0 +1,55 @@
+intent_id,language,text,source,review_status
+bvas_accreditation_2026,en,What happens if the BVAS machine stops working at my polling unit?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,en,Is BVAS compulsory for accrediting voters?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,en,if the accreditation device fails and there is no replacement is the election cancelled,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,pcm,Wetin go happen if BVAS no work for my polling unit?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,pcm,BVAS na di only way dem go take accredit person?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,pcm,"If dem no fit bring another BVAS, dem go cancel di election for dat place?",calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,ha,Me zai faru idan na'urar BVAS ta lalace a rumfar zabe na?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,ha,Shin dole ne a yi amfani da BVAS wajen tantance masu zabe?,calibration_csv,unreviewed_query_example
+bvas_accreditation_2026,ha,"idan BVAS ta daina aiki kuma ba a kawo wata ba, za a soke zaben?",calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,en,"I joined the queue at 2:20pm, can they stop me from voting?",calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,en,What time do polling units close and is it final?,calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,en,do i have to be on the line before 2.30 to vote,calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,pcm,Wetin happen if I dey for line before 2:30 but dem close?,calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,pcm,Which time dem dey stop vote for polling unit?,calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,pcm,"If I reach line 2:25, dem fit send me go?",calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,ha,"Idan na isa layi kafin karfe 2:30, za a hana ni zabe?",calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,ha,Karfe nawa ake rufe rumfar zabe?,calibration_csv,unreviewed_query_example
+queue_cutoff_230pm,ha,zan iya zabe idan na tsaya a layi kafin karfe biyu da rabi,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,en,How do I thumbprint and fold my ballot so it counts?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,en,Where should I put my thumbprint on the ballot paper?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,en,Do I fold the ballot before dropping it in the box?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,pcm,How I go take thumbprint and fold di ballot make e count?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,pcm,Where I go press my thumb for di ballot paper?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,pcm,Make I fold di paper before I put am for box?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,ha,Ta yaya zan sa yatsa a takardar zabe kuma in nade ta don kuri'a ta yi aiki?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,ha,A ina zan sa yatsana a takardar zabe?,calibration_csv,unreviewed_query_example
+valid_thumbprint_fold,ha,Shin zan nade takardar zabe kafin in saka ta a akwati?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,en,Can a blind person get help to vote?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,en,What support is there for deaf voters on election day?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,en,"I have a disability, can I bring someone to assist me?",calibration_csv,unreviewed_query_example
+pwd_assistive_rights,pcm,Person wey no fit see fit get help to vote?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,pcm,Wetin dey for deaf people for election day?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,pcm,"I get disability, I fit carry person wey go help me vote?",calibration_csv,unreviewed_query_example
+pwd_assistive_rights,ha,Makaho zai iya samun taimako wajen yin zabe?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,ha,Wane tallafi ake yi wa kurame a ranar zabe?,calibration_csv,unreviewed_query_example
+pwd_assistive_rights,ha,"Ina da nakasa, zan iya zuwa da wanda zai taimaka mini in yi zabe?",calibration_csv,unreviewed_query_example
+open_count_ec8a,en,How are votes counted at the polling unit after voting ends?,calibration_csv,unreviewed_query_example
+open_count_ec8a,en,What is Form EC8A?,calibration_csv,unreviewed_query_example
+open_count_ec8a,en,Are results announced at the polling unit?,calibration_csv,unreviewed_query_example
+open_count_ec8a,pcm,How dem dey count vote for polling unit?,calibration_csv,unreviewed_query_example
+open_count_ec8a,pcm,Wetin be EC8A form?,calibration_csv,unreviewed_query_example
+open_count_ec8a,pcm,Dem go announce result for di polling unit?,calibration_csv,unreviewed_query_example
+open_count_ec8a,ha,Yaya ake kidaya kuri'u a rumfar zabe?,calibration_csv,unreviewed_query_example
+open_count_ec8a,ha,Menene Fom EC8A?,calibration_csv,unreviewed_query_example
+open_count_ec8a,ha,Shin ana sanar da sakamako a rumfar zabe?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,en,Can I vote with an affidavit instead of my PVC?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,en,Is my NIN slip enough to vote?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,en,Can I use my driver's licence to vote?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,pcm,I fit vote with affidavit if I no get PVC?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,pcm,NIN slip fit work as PVC?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,pcm,Dem go allow driver licence for voting?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,ha,Zan iya yin zabe da takardar rantsuwa maimakon PVC?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,ha,Shin takardar NIN ta isa in yi zabe?,calibration_csv,unreviewed_query_example
+pvc_mandatory_debunk,ha,Zan iya amfani da lasisin tuki in yi zabe?,calibration_csv,unreviewed_query_example

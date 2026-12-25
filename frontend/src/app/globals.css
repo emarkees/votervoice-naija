@@ -23,3 +23,24 @@ body {
   padding: 0;
 }
 
+html[data-high-contrast="true"] body {
+  background-color: #FAFBF9;
+  color: #0F172A;
+}
+
+html[data-high-contrast="true"] a,
+html[data-high-contrast="true"] button {
+  outline-color: #0F172A;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

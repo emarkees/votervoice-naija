@@ -18,7 +18,7 @@ export default function Home() {
             VoterVoice Naija
           </h1>
           <p className="text-xs text-[#475569] mt-0.5">
-            Inclusive, Multilingual &amp; Offline-Resilient Civic Technology for All Nigerians
+            Multilingual Civic Information Prototype &bull; USSD Sandbox Demo
           </p>
         </div>
 
@@ -27,7 +27,7 @@ export default function Home() {
             href="https://ai4elections.risenetworks.org"
             target="_blank"
             rel="noopener noreferrer"
-            className="text-xs font-bold bg-[#E0F2FE] text-[#0369A1] px-3.5 py-2 rounded-xl hover:bg-[#BAE6FD] transition-colors"
+            className="inline-flex items-center min-h-12 min-w-12 text-xs font-bold bg-[#E0F2FE] text-[#0369A1] px-3.5 py-2 rounded-xl hover:bg-[#BAE6FD] transition-colors"
           >
             Hackathon Portal &rarr;
           </a>
@@ -40,17 +40,25 @@ export default function Home() {
       </section>
 
       {/* Footer */}
-      <footer className="pt-8 border-t border-gray-200 flex flex-col sm:flex-row items-center justify-between text-xs text-[#64748B] gap-2">
-        <div>
-          &copy; 2026 VoterVoice Naija. Built for the #AI4Elections Initiative (Rise Networks &amp; Partners).
+      <footer className="pt-8 border-t border-gray-200 flex flex-col gap-3 text-xs text-[#475569]">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div>
+            &copy; 2026 VoterVoice Naija. Built for the #AI4Elections Initiative (Rise Networks &amp; Partners).
+          </div>
+          <div className="flex gap-4">
+            <span>USSD Sandbox Demo</span>
+            <span>•</span>
+            <span>English / Pidgin / Hausa</span>
+            <span>•</span>
+            <span>PWD Assistive Tech</span>
+          </div>
         </div>
-        <div className="flex gap-4">
-          <span>Zero-Internet Telephony</span>
-          <span>•</span>
-          <span>Hausa / Yoruba / Igbo / Pidgin</span>
-          <span>•</span>
-          <span>PWD Assistive Tech</span>
-        </div>
+        <p
+          role="note"
+          className="text-center sm:text-left text-[#334155] font-medium"
+        >
+          Independent hackathon prototype. Not affiliated with or endorsed by INEC. Sandbox demo: no live USSD code or toll-free number.
+        </p>
       </footer>
     </main>
   );
