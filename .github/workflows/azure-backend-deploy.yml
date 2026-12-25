@@ -1,0 +1,45 @@
+name: Azure Container Apps Backend CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/azure-backend-deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-deploy-backend:
+    runs-on: ubuntu-latest
+    name: Build & Deploy FastAPI Backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to Azure
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Build Docker image & deploy to Azure Container Apps
+        uses: azure/container-apps-deploy-action@v2
+        with:
+          appSourcePath: ${{ github.workspace }}/backend
+          dockerfilePath: Dockerfile
+          acrName: ${{ vars.AZURE_ACR_NAME }}
+          containerAppName: ${{ vars.AZURE_CONTAINER_APP_NAME }}
+          resourceGroup: ${{ vars.AZURE_RESOURCE_GROUP }}
+          ingress: external
+          targetPort: 8000
+          environmentVariables: |
+            ENVIRONMENT=production
+            SIMILARITY_THRESHOLD=0.65
+            AT_USERNAME=sandbox
+            AT_USSD_CODE=*384*24#
+            REDIS_SESSION_TTL=60
+            TRUSTED_PROXY_HOPS=1
+            CORS_ORIGINS=${{ vars.CORS_ORIGINS }}
